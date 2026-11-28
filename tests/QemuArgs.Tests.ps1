@@ -2231,15 +2231,19 @@ Describe 'Round 27 KD launch probe' {
         # round 33 minimal script never ran at all, so it proved
         # nothing about `bu`; round 34 changes the transport, so the
         # breakpoint must be there in the same round to catch the
-        # parameters once the script runs.
-        $lines.Count | Should -Be 6
+        # parameters once the script runs. Round 18 (seed rerun 18):
+        # two shutdown breakpoints follow the KeBugCheckEx one, so
+        # the script is 8 lines.
+        $lines.Count | Should -Be 8
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match 'KEBUGCHECKEX HIT'
-        $lines[2] | Should -Be 'bl'
-        $lines[3] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[4] | Should -Be 'g'
-        $lines[5] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        $lines[4] | Should -Be 'bl'
+        $lines[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[6] | Should -Be 'g'
+        $lines[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'finds kd.exe next to cdb.exe and returns null when it is absent' {
@@ -2703,11 +2707,15 @@ DBGHELP: Timeout to store: d:\a\mic-pe\mic-pe\verify-clean-out\kd-symbols*https:
         $init = Get-Content -LiteralPath $script:r30KdInit
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
-        $init[2] | Should -Be 'bl'
-        $init[3] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[4] | Should -Be 'g'
-        $init[5] | Should -Be '.echo *** KD-INIT G ISSUED ***'
-        $init.Count | Should -Be 6
+        # Round 18 (seed rerun 18): two shutdown breakpoints sit
+        # between the KeBugCheckEx one and `bl`.
+        $init[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        $init[4] | Should -Be 'bl'
+        $init[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[6] | Should -Be 'g'
+        $init[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init.Count | Should -Be 8
     }
 
     It 'locates symchk.exe next to cdb.exe and returns null without it' {
@@ -3136,14 +3144,16 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # the script runs.
         Write-CleanKdInitScript -InitScriptPath $script:r33KdInit
         $init = Get-Content -LiteralPath $script:r33KdInit
-        $init.Count | Should -Be 6
+        $init.Count | Should -Be 8
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
         $init[1] | Should -Match 'du poi\(@r8\+8\)'
-        $init[2] | Should -Be 'bl'
-        $init[3] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[4] | Should -Be 'g'
-        $init[5] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        $init[4] | Should -Be 'bl'
+        $init[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[6] | Should -Be 'g'
+        $init[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'keeps the breakpoint design in the session header comment for round 34' {
@@ -3494,7 +3504,7 @@ Evaluate expression: 18446744073709551640 = ffffffffc0000428
     It 'writes the init script with the five explicit register prints, in order, and no .if (round 36)' {
         Write-CleanKdInitScript -InitScriptPath $script:r36KdInit
         $lines = Get-Content -LiteralPath $script:r36KdInit
-        $lines.Count | Should -Be 6
+        $lines.Count | Should -Be 8
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match '\? @rcx; \? @rdx; \? @r8; \? @r9; \? poi\(@rsp\+0x20\)'
         # The `du` lines stay (they are the 0x5A strings), but no
@@ -3603,6 +3613,112 @@ kd> g
         # throws with the bugcheck code instead.
         $script:cleanVerify | Should -Match 'Get-CleanBlackScreenGateError'
         $script:cleanVerify | Should -Match 'live KD captured bugcheck'
+        $script:cleanVerify | Should -Match 'not a black-screen boot stall'
+    }
+}
+
+Describe 'Round 42 seed (rerun 18) KD shutdown breakpoints' {
+    BeforeAll {
+        # Same dot-source pattern as the round 36 block: the clean
+        # verifier launches QEMU on load, so dot-source it with
+        # -ParseOnly and hand it real temp files for the mandatory paths.
+        $script:r18Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r18-$(Get-Random)"
+        $script:r18Share = Join-Path $script:r18Dir 'share'
+        New-Item -ItemType Directory -Path $script:r18Share -Force | Out-Null
+        $script:r18Iso = Join-Path $script:r18Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r18Iso -Force | Out-Null
+        $script:r18Work = Join-Path $script:r18Dir 'work'
+        New-Item -ItemType Directory -Path $script:r18Work -Force | Out-Null
+        $script:r18Code = Join-Path $script:r18Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r18Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r18Iso -OvmfPath $script:r18Code -WorkDir $script:r18Work
+        $script:cleanVerify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r18KdInit = Join-Path $script:r18Work 'kd-init.txt'
+
+        # A synthetic kdnet transcript for the r17 black-screen run:
+        # the guest powered itself off (HalpPowerWriteResetCommand,
+        # no bugcheck, no display). The shutdown breakpoints fire;
+        # the stack and the process list follow each marker. Values
+        # are the real r17 ones (kernel base 0xfffff804`29c00000,
+        # RIP HalpPowerWriteResetCommand+0xf3).
+        $script:r18KdLogShutdown = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 28 19:47:11.855 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+*** KD-INIT BU ISSUED ***
+*** KD-INIT G ISSUED ***
+Windows 10 Kernel Version 22621 MP (1 procs) Free x64
+Kernel base = 0xfffff804`29c00000 PsLoadedModuleList = 0xfffff804`2a813010
+System Uptime: 0 days 0:00:02.513
+refs.sys loaded.
+*** NTSHUTDOWNSYSTEM HIT ***
+fffff804`2f5ccc10  fffff804`2a1a2b3c nt!NtShutdownSystem+0x0
+PROCESS ffffe10c931dfa00
+    SessionId: 0  Cid: 0000    Peb: 00000000  ParentCid: 0000
+    DirBase: 00000000  ObjectTable: 00000000  HandleCount:  0.
+    Image: System
+*** HALPPOWERWRITERESETCOMMAND HIT ***
+fffff804`2f5ccc10  fffff804`2a0f943c nt!HalpPowerWriteResetCommand+0x0
+Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+    }
+
+    It 'writes the init script with the two shutdown breakpoints (round 18)' {
+        Write-CleanKdInitScript -InitScriptPath $script:r18KdInit
+        $lines = Get-Content -LiteralPath $script:r18KdInit
+        $lines.Count | Should -Be 8
+        $lines[0] | Should -Be '.echo *** KD-INIT START ***'
+        $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
+        $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        # The shutdown entry breakpoint dumps the call stack, the
+        # registers, and the process list (is smss/winlogon running?),
+        # then resumes -- the shutdown must proceed, not freeze.
+        $lines[2] | Should -Match '\bk\b; r; !process 0 0; g"$'
+        $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        $lines[3] | Should -Match 'HALPPOWERWRITERESETCOMMAND HIT'
+        # The power-write breakpoint is minimal (the system is
+        # mid-shutdown, interrupts off): stack + registers only.
+        $lines[3] | Should -Match '\bk\b; r; g"$'
+        $lines[4] | Should -Be 'bl'
+        $lines[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[6] | Should -Be 'g'
+        $lines[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        # No `.if` anywhere: a breakpoint command that fails to parse
+        # would swallow `g` and freeze the guest at the breakpoint.
+        ($lines -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'parses the shutdown markers into ShutdownRequested / PowerWriteHit (round 18)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r18KdLogShutdown -Transport kdnet
+        $parsed.Connected | Should -BeTrue
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.PowerWriteHit | Should -BeTrue
+        # A shutdown is not a bugcheck: no bugcheck fields.
+        $parsed.BugCheck | Should -BeNullOrEmpty
+        $parsed.BrokeIn | Should -BeFalse
+    }
+
+    It 'does not false-positive on the bu command echo (round 18)' {
+        # The `bu` command line itself contains the marker text
+        # inside its quotes; the anchored match must not fire on it.
+        $log = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 28 19:47:11.855 2026 (UTC + 0:00)), ptr64 TRUE
+kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !process 0 0; g"
+kd> bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+*** KD-INIT START ***
+*** KD-INIT BU ISSUED ***
+*** KD-INIT G ISSUED ***
+refs.sys loaded.
+Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport kdnet
+        $parsed.ShutdownRequested | Should -BeFalse
+        $parsed.PowerWriteHit | Should -BeFalse
+    }
+
+    It 'the screen gate names the captured shutdown instead of the black screen (round 18 verdict)' {
+        $script:cleanVerify | Should -Match 'live KD captured a guest-initiated shutdown'
         $script:cleanVerify | Should -Match 'not a black-screen boot stall'
     }
 }

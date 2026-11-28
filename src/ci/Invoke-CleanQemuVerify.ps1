@@ -1908,9 +1908,28 @@ function Write-CleanKdInitScript {
     # command that fails to parse would swallow `g` and freeze the
     # guest at KeBugCheckEx -- the unconditional `?` lines cannot
     # fail that way.
+    # Round 18 (seed rerun 18): two shutdown breakpoints. The r17
+    # black-screen run never bugchecked -- the guest powered itself
+    # off (both passes stopped at
+    # ntkrnlmp!HalpPowerWriteResetCommand+0xf3, kernel base
+    # 0xfffff804`29c00000, no KeBugCheckEx, no dump), so the
+    # KeBugCheckEx breakpoint alone captures nothing about the
+    # failure. NtShutdownSystem is the shutdown entry (exported, so
+    # `bu` resolves at once): it dumps the call stack, the registers,
+    # and the process list (is smss/csrss/winlogon running?) -- the
+    # stack names the requester. HalpPowerWriteResetCommand is the
+    # backstop (the kernel itself may shut down without going through
+    # NtShutdownSystem): it is NOT exported, so `bu` stays deferred
+    # until the pre-staged ntkrnlmp.pdb loads, and its command is
+    # minimal (stack + registers only -- the system is mid-shutdown,
+    # interrupts off, when it runs). Both commands end with `g`, so
+    # the shutdown proceeds and the round's verdict is unchanged;
+    # the evidence lands in micpe-kd.log for the next round.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
+        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !process 0 0; g"'
+        'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -2440,10 +2459,15 @@ function Start-CleanKdSession {
     # script this round (see Write-CleanKdInitScript):
     #   .echo *** KD-INIT START ***
     #   bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+    #   bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !process 0 0; g"
+    #   bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
     #   bl
     #   .echo *** KD-INIT BU ISSUED ***
     #   g
     #   .echo *** KD-INIT G ISSUED ***
+    # (Round 18: the two shutdown breakpoints catch a guest that
+    # powers itself off without bugchecking -- r17 stopped at
+    # HalpPowerWriteResetCommand+0xf3 with no KeBugCheckEx.)
     #
     # Round 34 note (kdnet): the transport changes, the session
     # shape does not. -Transport 'kdnet' builds the '-k
@@ -2812,6 +2836,11 @@ function ConvertFrom-CleanKdLog {
     # -c script ran at all and whether `g` got through. Logs from
     # before round 30 have no markers, so all three stay $false and
     # the Reason falls back to the round 26 wording.
+    # Round 18 (seed rerun 18): also reads the shutdown breakpoints'
+    # .echo markers into ShutdownRequested (NtShutdownSystem hit)
+    # and PowerWriteHit (HalpPowerWriteResetCommand hit), so the
+    # caller can tell a guest-initiated shutdown from a black-screen
+    # boot stall.
     # Round 34: -Transport tells the Reason strings which side
     # failed (serial TCP port vs kdnet UDP OFFER), and the round 33
     # minimal-script branch is gone -- `bu` is back in the script,
@@ -2852,6 +2881,8 @@ function ConvertFrom-CleanKdLog {
         InitStarted     = $false
         InitBuIssued    = $false
         InitGIssued     = $false
+        ShutdownRequested = $false
+        PowerWriteHit   = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
     if ([string]::IsNullOrWhiteSpace($Content)) { return $result }
@@ -2872,6 +2903,16 @@ function ConvertFrom-CleanKdLog {
         if ($l -match '^\s*\*\*\* KD-INIT START \*\*\*\s*$') { $result.InitStarted = $true }
         if ($l -match '^\s*\*\*\* KD-INIT BU ISSUED \*\*\*\s*$') { $result.InitBuIssued = $true }
         if ($l -match '^\s*\*\*\* KD-INIT G ISSUED \*\*\*\s*$') { $result.InitGIssued = $true }
+        # Round 18 (seed rerun 18): the shutdown breakpoints (see
+        # Write-CleanKdInitScript). The .echo output lines are exact
+        # lines of their own, so the anchored match cannot hit the
+        # command echo inside the `bu` line (that line starts with
+        # `kd>`). ShutdownRequested = the guest asked to shut down
+        # (NtShutdownSystem, e.g. winlogon); PowerWriteHit = the HAL
+        # actually wrote the power command (the kernel itself may
+        # shut down without NtShutdownSystem).
+        if ($l -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $result.ShutdownRequested = $true }
+        if ($l -match '^\s*\*\*\* HALPPOWERWRITERESETCOMMAND HIT \*\*\*\s*$') { $result.PowerWriteHit = $true }
     }
     $result.BrokeIn = ($markerIdx -ge 0)
     # Bugcheck banner (cdb prints it when it breaks in on the bugcheck):
@@ -3907,6 +3948,20 @@ try {
     # no capture still fails on the black screen as before.
     $kdCaptured = Test-CleanKdBugcheckCaptured -KdLogPath $kdLog -KdTransport $KdTransport
     $blackScreenError = Get-CleanBlackScreenGateError -Classifications $classifications -KdCaptured $kdCaptured
+    # Round 18 (seed rerun 18): the guest may power itself off
+    # without bugchecking (r17: both passes stopped at
+    # HalpPowerWriteResetCommand+0xf3, no KeBugCheckEx, no dump).
+    # The shutdown breakpoints in the KD init script catch the
+    # request (NtShutdownSystem) and the power write
+    # (HalpPowerWriteResetCommand) with the call stack. When either
+    # fired, the round failed on the shutdown, not on a black-screen
+    # boot stall -- the black-screen message would mislabel it.
+    # Only the KD pass can capture this (the control pass has no
+    # kd.log, so both flags stay false there).
+    $kdShutdown = ConvertFrom-CleanKdLog -Content (Get-Content -LiteralPath $kdLog -Raw -ErrorAction SilentlyContinue) -Transport $KdTransport
+    if ($kdShutdown.ShutdownRequested -or $kdShutdown.PowerWriteHit) {
+        throw 'QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log); the guest never reached LogonUI -- not a black-screen boot stall'
+    }
     if ($blackScreenError) { throw $blackScreenError }
     if ($kdCaptured -and $classifications.Count -gt 0 -and @($classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -eq 0) {
         $kdParsed = ConvertFrom-CleanKdLog -Content (Get-Content -LiteralPath $kdLog -Raw -ErrorAction SilentlyContinue) -Transport $KdTransport
