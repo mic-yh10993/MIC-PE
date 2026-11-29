@@ -1995,11 +1995,40 @@ function Write-CleanKdInitScript {
     # at the NEXT boot -- a boot-time flag, unrelated to
     # user-mode load events; the forum claim that it enables sxe
     # to report them has no Microsoft documentation behind it.
+    # Round 24: the round 23 trap never fired either -- the r22
+    # AND r23 kd.logs have ZERO user-mode module-load
+    # notifications (0 ModLoad / reload / sxe lines; only two
+    # `refs.sys loaded.` driver lines each), so the deferred `bu`
+    # and the `sxe ld:wininit` trap both starve. Microsoft Learn
+    # (Controlling Exceptions and Events) explains why: the `epr`
+    # process-exit event "applies only to user-mode debugging.
+    # This event does not occur in kernel mode", and an exact `ld`
+    # name "is immediately resolved to a base address by using the
+    # current debugger module list" -- in kernel mode that list is
+    # the kernel module list, so a user-mode image is never in it.
+    # The fix stops chasing load events and takes two paths that
+    # do not need them. (1) A KERNEL breakpoint on process exit:
+    # `bu nt!PspExitProcess` -- the same mechanism as the three
+    # working kernel breakpoints (ntkrnlmp.pdb resolves
+    # PspExitProcess to RVA 0x69c594, cross-checked against the
+    # live `bu` addresses of the other three, which the same
+    # method reproduces exactly). Every process exit funnels
+    # through PspExitProcess(PEPROCESS); its first argument (rcx,
+    # intact at function entry) is the exiting process, so
+    # `!process @rcx 0` names the dead process deterministically.
+    # (2) The NtShutdownSystem command now reloads the user-mode
+    # symbols (`.reload /user` -- Microsoft Learn: needed while
+    # performing kernel debugging, user-mode symbols "will not be
+    # loaded unless this command is executed") and runs `k` a
+    # second time, so the user-mode frames resolve live to
+    # wininit!InitiatePanicSystemShutdown+0x245. A failed reload
+    # only prints an error line and never swallows `g`.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
-        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"'
+        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
+        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
         'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"'
         'ld wininit'
@@ -3425,6 +3454,10 @@ function ConvertFrom-CleanKdLog {
         PanicShutdownUlongs = @()
         WininitLoaded = $false
         WininitBreakpointBound = $false
+        ProcessExitHit = $false
+        ProcessExitImages = @()
+        DeadProcess = $null
+        PanicCallerResolved = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
     if ([string]::IsNullOrWhiteSpace($Content)) { return $result }
@@ -3462,18 +3495,65 @@ function ConvertFrom-CleanKdLog {
         # Round 23 (seed rerun 23): the wininit load trap. The
         # `sxe ld:wininit` -c command echoes the marker when
         # wininit.exe loads, then `bl` prints the binding state:
-        # breakpoint 3 shows a resolved address when the deferred
-        # `bu` bound, `u` when it stayed deferred (the round 22
-        # failure -- the init `bl` already showed `u`, and no
-        # load event ever arrived). The marker regex is anchored
-        # like the HIT markers, so the `sxe` command echo (which
-        # carries the marker text inside its quotes, prefixed by
-        # `kd>`) cannot false-positive it. The `bl` line regex
-        # takes only a hex address (with the backtick separator);
-        # `u` is not hex, so a deferred line never matches.
+        # the wininit breakpoint shows a resolved address when the
+        # deferred `bu` bound, `u` when it stayed deferred (the
+        # round 22 failure -- the init `bl` already showed `u`,
+        # and no load event ever arrived). The marker regex is
+        # anchored like the HIT markers, so the `sxe` command echo
+        # (which carries the marker text inside its quotes,
+        # prefixed by `kd>`) cannot false-positive it. The `bl`
+        # line regex takes only a hex address (with the backtick
+        # separator); `u` is not hex, so a deferred line never
+        # matches.
         if ($l -match '^\s*\*\*\* WININIT LOADED \*\*\*\s*$') { $result.WininitLoaded = $true }
-        $bm = [regex]::Match($l, '^\s*3\s+e\s+Disable\s+Clear\s+([0-9a-fA-F`]+)\s+0001')
-        if ($bm.Success) { $result.WininitBreakpointBound = $true }
+        # Round 24: wininit is breakpoint 4 now (the PspExitProcess
+        # breakpoint took 3), and the number must not be trusted --
+        # match by NAME, so a future renumbering cannot mistake
+        # another breakpoint's resolved address for wininit's.
+        # The `bu` definition line and the break banner also carry
+        # the name, but neither has the `e Disable Clear` shape, so
+        # they cannot false-match.
+        $bm = [regex]::Match($l, '^\s*\d+\s+e\s+Disable\s+Clear\s+([0-9a-fA-F`]+)\s+0001')
+        if ($bm.Success -and $l -match 'wininit!InitiatePanicSystemShutdown') { $result.WininitBreakpointBound = $true }
+        # Round 24: the resolved panic-caller frame. After
+        # `.reload /user` the second `k` prints the user-mode
+        # frames with symbols (wininit!InitiatePanicSystemShutdown
+        # +0x245). The `+0x` offset is the discriminator: the `bu`
+        # definition line and the `wininit!...:` break banner carry
+        # the name with no offset.
+        if ($l -match 'wininit!InitiatePanicSystemShutdown\+0x[0-9a-fA-F]+') { $result.PanicCallerResolved = $true }
+    }
+    # Round 24 (seed rerun 24): process-exit blocks. The
+    # PspExitProcess breakpoint echoes `*** PROCESS EXIT ***`
+    # then `!process @rcx 0` prints the exiting process's PROCESS
+    # block, whose `Image:` line names it. Collect every exit
+    # image in log order; the dead process is the last exit BEFORE
+    # the NTSHUTDOWNSYSTEM HIT -- exits after the shutdown break
+    # belong to the shutdown itself, not the trigger. With no
+    # shutdown hit, the last exit overall is the dead process;
+    # with no exits at all it stays empty, never guessed. The
+    # scan window (20 lines) and the break on the next `***`
+    # marker keep a shutdown dump's own `Image:` lines out of the
+    # exit list -- those live inside a HIT block, behind a marker.
+    $exitPairs = [System.Collections.Generic.List[object]]::new()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\*\*\* PROCESS EXIT \*\*\*\s*$') {
+            for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 20; $j++) {
+                if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                $im = [regex]::Match($lines[$j], '^\s*Image:\s+(\S+)\s*$')
+                if ($im.Success) { $exitPairs.Add(@{ Index = $i; Image = $im.Groups[1].Value }); break }
+            }
+        }
+    }
+    if ($exitPairs.Count -gt 0) {
+        $result.ProcessExitHit = $true
+        $result.ProcessExitImages = @($exitPairs | ForEach-Object { $_.Image })
+        $shutdownIdx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $shutdownIdx = $i; break }
+        }
+        $before = @($exitPairs | Where-Object { $shutdownIdx -lt 0 -or $_.Index -lt $shutdownIdx })
+        if ($before.Count -gt 0) { $result.DeadProcess = $before[$before.Count - 1].Image }
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
@@ -4694,7 +4774,16 @@ try {
             $bound = if ($kdShutdown.WininitBreakpointBound) { 'bound' } else { 'still deferred' }
             $panic = ('; wininit load event fired, panic breakpoint {0}' -f $bound)
         }
-        throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}{1}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller, $panic)
+        # Round 24: name the dead process when the parser found
+        # one -- the last process exit before the shutdown hit.
+        # It is independent of the panic suffix: the panic
+        # breakpoint may never have fired, but the exit breakpoint
+        # still names the trigger.
+        $dead = ''
+        if ($kdShutdown.DeadProcess) {
+            $dead = ('; dead process (last exit before shutdown): {0}' -f $kdShutdown.DeadProcess)
+        }
+        throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}{1}{2}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller, $panic, $dead)
     }
     if ($blackScreenError) { throw $blackScreenError }
     if ($kdCaptured -and $classifications.Count -gt 0 -and @($classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -eq 0) {
