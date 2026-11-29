@@ -2034,12 +2034,46 @@ function Write-CleanKdInitScript {
     # second time, so the user-mode frames resolve live to
     # wininit!InitiatePanicSystemShutdown+0x245. A failed reload
     # only prints an error line and never swallows `g`.
+    # Round 26: two evidence upgrades, both verified in
+    # r26-diag/mechanism-note.md. (1) The PspExitProcess command
+    # now dumps the kernel stack (`k` -- who called
+    # PspExitProcess: NtTerminateProcess on the stack means a
+    # kill, a thread-exit path means self-termination) and
+    # `!thread` (the Owning Process of the terminating thread --
+    # the direct answer to WHO killed the exiting process: the
+    # `k` stack alone does not name the process), before
+    # `!process @rdx 0` names the exiting process. Round 25
+    # named the dead process (lsass.exe) but not its killer.
+    # (2) The NtShutdownSystem command now reads the panic
+    # strings off the trap frame: `.trap @rsp+8` sets the
+    # register context to the trap frame (rsp+8 at the hit,
+    # verified exactly +8 in the round 24 AND round 25 logs),
+    # then `du poi(@rdi+8)` / `du poi(@rsi+8)` read the two
+    # PUNICODE_STRING Buffers (wininit.exe disassembly: the
+    # panic function saves rcx->rdi, rdx->rsi at entry and never
+    # overwrites them before the NtShutdownSystem call, and the
+    # ntdll syscall stub touches only r10/rax). Microsoft Learn
+    # (.trap): kernel mode only, "sets the register context",
+    # and the context persists until the target executes -- the
+    # trailing `g` clears it and resumes. A `du` on a NULL /
+    # unreadable pointer only prints an error line and never
+    # swallows `g` (the panic function tolerates a NULL first
+    # argument). This replaces the deferred panic breakpoint's
+    # `du` read (four rounds, never bound) with the same two
+    # strings read at the breakpoint that DOES fire. The LSA
+    # Security Packages value is deliberately NOT fixed this
+    # round: the lsasrv.dll disassembly shows LoadParameters
+    # falls back to its hardcoded default table and returns
+    # STATUS_SUCCESS for the `""` value, and LoadPackages skips
+    # per-entry load failures (the reference itself boots with
+    # pku2u.dll / cloudap.dll missing) -- the hypothesis is
+    # weakened, not confirmed, so no .reg change is made on it.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
-        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
+        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; .trap @rsp+8; du poi(@rdi+8); du poi(@rsi+8); g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
+        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
         'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
         'ld wininit'
@@ -3459,6 +3493,7 @@ function ConvertFrom-CleanKdLog {
         ShutdownRequested = $false
         PowerWriteHit   = $false
         ShutdownCallerProcess = $null
+        ShutdownStrings = @()
         PanicShutdownHit = $false
         PanicShutdownCaller = $null
         PanicShutdownStrings = @()
@@ -3466,7 +3501,10 @@ function ConvertFrom-CleanKdLog {
         WininitBreakpointBound = $false
         ProcessExitHit = $false
         ProcessExitImages = @()
+        ProcessExitKillers = @()
+        ProcessExitStacks = @()
         DeadProcess = $null
+        DeadProcessKiller = $null
         PanicCallerResolved = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
@@ -3560,24 +3598,52 @@ function ConvertFrom-CleanKdLog {
     $exitPairs = [System.Collections.Generic.List[object]]::new()
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^\s*\*\*\* PROCESS EXIT \*\*\*\s*$') {
-            for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 20; $j++) {
+            # Round 26: the exit command now also runs `k` (the
+            # kernel stack: who called PspExitProcess) and
+            # `!thread` (the Owning Process of the terminating
+            # thread) before `!process @rdx 0`. Collect the `k`
+            # Call Site column and the killer while scanning
+            # toward the `Image:` line; the window grows 20 -> 50
+            # lines to fit them. The break conditions are
+            # unchanged: a block with no `Image:` line of its own
+            # (TYPE mismatch, fallback dump) contributes nothing.
+            # The `k` frame regex takes the last column (a symbol
+            # like nt!NtTerminateProcess+0x45 or a bare user-mode
+            # address); the header line (` # Child-SP ...`) starts
+            # with `#` and cannot match, and the `!thread` /
+            # PROCESS block lines never start with a bare hex
+            # number followed by two address columns.
+            $stack = [System.Collections.Generic.List[string]]::new()
+            $killer = $null
+            for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 50; $j++) {
                 if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
                 if ($lines[$j] -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*\s*$') { break }
                 if ($lines[$j] -match 'TYPE mismatch for process object') { break }
+                $km = [regex]::Match($lines[$j], '^\s*[0-9a-fA-F]+\s+\S+\s+\S+\s+(\S+)\s*$')
+                if ($km.Success) { $stack.Add($km.Groups[1].Value); continue }
+                if ($null -eq $killer) {
+                    $tm = [regex]::Match($lines[$j], 'Owning Process\s+\S+\s+Image:\s+(\S+)')
+                    if ($tm.Success) { $killer = $tm.Groups[1].Value; continue }
+                }
                 $im = [regex]::Match($lines[$j], '^\s*Image:\s+(\S+)\s*$')
-                if ($im.Success) { $exitPairs.Add(@{ Index = $i; Image = $im.Groups[1].Value }); break }
+                if ($im.Success) { $exitPairs.Add(@{ Index = $i; Image = $im.Groups[1].Value; Killer = $killer; Stack = $stack.ToArray() }); break }
             }
         }
     }
     if ($exitPairs.Count -gt 0) {
         $result.ProcessExitHit = $true
         $result.ProcessExitImages = @($exitPairs | ForEach-Object { $_.Image })
+        $result.ProcessExitKillers = @($exitPairs | ForEach-Object { $_.Killer })
+        $result.ProcessExitStacks = @($exitPairs | ForEach-Object { ($_.Stack -join '; ') })
         $shutdownIdx = -1
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $shutdownIdx = $i; break }
         }
         $before = @($exitPairs | Where-Object { $shutdownIdx -lt 0 -or $_.Index -lt $shutdownIdx })
-        if ($before.Count -gt 0) { $result.DeadProcess = $before[$before.Count - 1].Image }
+        if ($before.Count -gt 0) {
+            $result.DeadProcess = $before[$before.Count - 1].Image
+            $result.DeadProcessKiller = $before[$before.Count - 1].Killer
+        }
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
@@ -3601,6 +3667,49 @@ function ConvertFrom-CleanKdLog {
                 if ($lines[$i] -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*') { break }
                 $m = [regex]::Match($lines[$i], 'Owning Process\s+\S+\s+Image:\s+(\S+)')
                 if ($m.Success) { $result.ShutdownCallerProcess = $m.Groups[1].Value; break }
+            }
+        }
+    }
+    # Round 26: the panic strings, read at the shutdown hit. The
+    # NtShutdownSystem command ends with `.trap @rsp+8; du
+    # poi(@rdi+8); du poi(@rsi+8)` -- the trap frame (rsp+8 at the
+    # hit, verified in the round 24 and 25 logs) holds the
+    # user-mode rdi/rsi, which InitiatePanicSystemShutdown saved
+    # from its two PUNICODE_STRING arguments and never overwrites
+    # before the NtShutdownSystem call (wininit.exe disassembly,
+    # r26-diag/mechanism-note.md). `.trap` sets the register
+    # context to the trap frame (Microsoft Learn, .trap: kernel
+    # mode only, "sets the register context"), so the two `du`
+    # lines print the panic strings -- the same two strings the
+    # (deferred) panic breakpoint was meant to read. The scan
+    # anchors on the `.trap` output's first line (`ErrCode = `),
+    # then takes the same single-token lines the panic scan takes
+    # (at most two, in log order). A `du` on a NULL/unreadable
+    # pointer prints an error line (spaces) or `????...` --
+    # skipped, never guessed. The `.trap` register lines all
+    # carry `=` or spaces and cannot match the single-token rule.
+    if ($result.ShutdownRequested) {
+        $shutdownIdx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $shutdownIdx = $i; break }
+        }
+        if ($shutdownIdx -ge 0) {
+            $trapIdx = -1
+            for ($i = $shutdownIdx + 1; $i -lt $lines.Count -and ($i - $shutdownIdx) -le 150; $i++) {
+                if ($lines[$i] -match '^\s*\*\*\* .* HIT \*\*\*\s*$') { break }
+                if ($lines[$i] -match '^ErrCode = ') { $trapIdx = $i; break }
+            }
+            if ($trapIdx -ge 0) {
+                $strings = [System.Collections.Generic.List[string]]::new()
+                for ($i = $trapIdx + 1; $i -lt $lines.Count -and ($i - $trapIdx) -le 20; $i++) {
+                    $t = $lines[$i]
+                    if ($t -match '^\s*\*\*\* .* HIT \*\*\*\s*$') { break }
+                    $s = $t.Trim()
+                    if ($strings.Count -lt 2 -and $s -match '^\S+$' -and $s -notmatch '!' -and $s -notmatch '^\?+$' -and $s -notmatch '^\*\*\*' -and $s -notmatch '^0x' -and $s -notmatch '=') {
+                        $strings.Add($s)
+                    }
+                }
+                $result.ShutdownStrings = $strings.ToArray()
             }
         }
     }
@@ -4788,6 +4897,14 @@ try {
             if ($kdShutdown.PanicShutdownCaller) { $what += ('panic caller: {0}' -f $kdShutdown.PanicShutdownCaller) }
             if ($what.Count -gt 0) { $panic = ('; panic shutdown trigger: {0}' -f ($what -join '; ')) }
         }
+        elseif ($kdShutdown.ShutdownStrings -and $kdShutdown.ShutdownStrings.Count -gt 0) {
+            # Round 26: the panic breakpoint never fired (still
+            # deferred), but the shutdown command read the same
+            # two panic strings off the trap frame -- the dead
+            # process name / message, same meaning as the panic
+            # breakpoint's `du` read.
+            $panic = ('; panic shutdown trigger: {0}' -f ($kdShutdown.ShutdownStrings -join ', '))
+        }
         elseif ($kdShutdown.WininitLoaded) {
             # Round 23: the load trap fired but the panic
             # breakpoint never did -- name the binding state so
@@ -4800,12 +4917,23 @@ try {
         # one -- the last process exit before the shutdown hit.
         # It is independent of the panic suffix: the panic
         # breakpoint may never have fired, but the exit breakpoint
-        # still names the trigger.
+        # still names the trigger. Round 26: also name who
+        # terminated it, when the exit breakpoint's !thread
+        # caught the killer.
         $dead = ''
         if ($kdShutdown.DeadProcess) {
             $dead = ('; dead process (last exit before shutdown): {0}' -f $kdShutdown.DeadProcess)
+            if ($kdShutdown.DeadProcessKiller) {
+                $dead += ('; terminated by {0}' -f $kdShutdown.DeadProcessKiller)
+            }
         }
-        throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}{1}{2}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller, $panic, $dead)
+        # Round 26: name only the shutdown path that actually
+        # fired. The round 25 verdict wrote
+        # HalpPowerWriteResetCommand even though that breakpoint
+        # never hit -- the shutdown was proven by the
+        # NtShutdownSystem call stack alone.
+        $shutdownHow = if ($kdShutdown.PowerWriteHit) { 'NtShutdownSystem/HalpPowerWriteResetCommand' } else { 'NtShutdownSystem' }
+        throw ('QEMU screen check: live KD captured a guest-initiated shutdown ({0}; call stack in micpe-kd.log{1}{2}{3}); the guest never reached LogonUI -- not a black-screen boot stall' -f $shutdownHow, $caller, $panic, $dead)
     }
     if ($blackScreenError) { throw $blackScreenError }
     if ($kdCaptured -and $classifications.Count -gt 0 -and @($classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -eq 0) {

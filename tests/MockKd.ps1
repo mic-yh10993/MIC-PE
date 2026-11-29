@@ -130,9 +130,9 @@ function Add-MockKdWininitLoad {
     $script:mockWininitLoadEmitted = $true
     Add-MockKdLogLine -Line '*** WININIT LOADED ***'
     Add-MockKdLogLine -Line '     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
-    Add-MockKdLogLine -Line '     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
+    Add-MockKdLogLine -Line '     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; .trap @rsp+8; du poi(@rdi+8); du poi(@rsi+8); g"'
     Add-MockKdLogLine -Line '     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
+    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
     Add-MockKdLogLine -Line '     4 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
 }
 
@@ -195,8 +195,13 @@ function Add-MockKdShutdownHit {
     # !thread output naming winlogon.exe as the owning process,
     # the !peb module list (winlogon.exe at 00007ff6`dc100000,
     # ntdll.dll), and the !process dump (no LogonUI, no explorer).
-    # Emitted once, only after the init script ran (so the
-    # breakpoints were actually set).
+    # Round 26: the block ends with the new command's `.trap`
+    # read -- the trap frame registers, then the two `du` lines.
+    # The caller here is winlogon, not wininit's death worker, so
+    # the trap-frame rdi/rsi are NOT the panic strings: both `du`
+    # reads fail with memory-read errors, and the parser must
+    # leave the shutdown strings empty. Emitted once, only after
+    # the init script ran (so the breakpoints were actually set).
     if ($script:mockHitEmitted) { return }
     $script:mockHitEmitted = $true
     Add-MockKdLogLine -Line '*** NTSHUTDOWNSYSTEM HIT ***'
@@ -241,29 +246,68 @@ function Add-MockKdShutdownHit {
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 02d8    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
     Add-MockKdLogLine -Line '    Image: winlogon.exe'
+    Add-MockKdLogLine -Line 'kd> .trap @rsp+8'
+    Add-MockKdLogLine -Line 'ErrCode = 00000000'
+    Add-MockKdLogLine -Line 'rax=00000098aef7f728 rbx=0000000000000000 rcx=0000000000000001'
+    Add-MockKdLogLine -Line 'rdx=0000000000000000 rsi=0000000000000000 rdi=0000000000000000'
+    Add-MockKdLogLine -Line 'rip=00007fff`a5ef2654 rsp=00000098`aef7f618 rbp=00000098`aef7f640'
+    Add-MockKdLogLine -Line ' r8=0000000000000000  r9=0000000000000000 r10=0000000000000000'
+    Add-MockKdLogLine -Line 'r11=0000000000000000 r12=0000000000000000 r13=0000000000000000'
+    Add-MockKdLogLine -Line 'r14=0000000000000001 r15=0000000000000001'
+    Add-MockKdLogLine -Line 'iopl=0         nv up ei pl zr na po nc'
+    Add-MockKdLogLine -Line 'cs=0033  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000246'
+    Add-MockKdLogLine -Line 'Memory read error at 00000000`00000008'
+    Add-MockKdLogLine -Line 'Memory read error at 00000000`00000010'
     Add-MockKdLogLine -Line 'Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.'
 }
 
 function Add-MockKdProcessExit {
     # Round 24: a fake process-exit sequence. The PspExitProcess
-    # breakpoint command is only
-    # `.echo *** PROCESS EXIT ***; !process @rdx 0; g` (round 25:
-    # rdx is the EPROCESS), so each exit block is the marker plus
-    # the exiting process's single PROCESS block (PROCESS,
-    # SessionId, DirBase, Image) -- no dump header, no stack, no
-    # registers, no !thread/!peb. The sequence: csrss.exe exits
-    # first (the trigger), then wininit's death worker reaches
+    # breakpoint command is
+    # `.echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g`
+    # (round 25: rdx is the EPROCESS; round 26: `k` dumps the
+    # kernel stack and `!thread` names the Owning Process of the
+    # terminating thread), so each exit block is the marker plus
+    # the `k` stack, the `!thread` output and the exiting
+    # process's single PROCESS block (PROCESS, SessionId,
+    # DirBase, Image) -- no dump header, no registers, no !peb.
+    # The sequence: csrss.exe exits first (its own thread
+    # terminates it -- the `k` stack runs through
+    # NtTerminateProcess and `!thread` names csrss.exe, the
+    # self-kill shape), then wininit's death worker reaches
     # NtShutdownSystem -- the shutdown block is the round 23
     # shape (first `k` unresolved, then `.reload /user`, then
     # the second `k` resolving
     # wininit!InitiatePanicSystemShutdown+0x245, !thread naming
-    # wininit.exe) -- and wininit.exe itself exits only AFTER the
-    # shutdown break (it must NOT become the dead process).
-    # Emitted once, only after the init script ran (so the
-    # breakpoints were actually set).
+    # wininit.exe), then the shutdown command reads the panic
+    # strings off the trap frame (`.trap @rsp+8`, then `du`:
+    # csrss.exe and its full path -- the panic arguments), and
+    # wininit.exe itself exits only AFTER the shutdown break (it
+    # must NOT become the dead process). The real round 24 log
+    # shape (TYPE mismatch + fallback dump headed by System) is
+    # covered by the parser regression test in
+    # QemuArgs.Tests.ps1, not by this mock. Fires AFTER
+    # -wininitload and BEFORE -panichit at both call sites: the
+    # exit is the trigger, the panic call is what reaches
+    # NtShutdownSystem.
     if ($script:mockProcessExitEmitted) { return }
     $script:mockProcessExitEmitted = $true
     Add-MockKdLogLine -Line '*** PROCESS EXIT ***'
+    Add-MockKdLogLine -Line ' # Child-SP          RetAddr               Call Site'
+    Add-MockKdLogLine -Line '00 ffff800b`47a77a60 fffff804`437f4c90     nt!PspExitProcess+0x1a2'
+    Add-MockKdLogLine -Line '01 ffff800b`47a77b00 fffff804`437f4d10     nt!NtTerminateProcess+0x45'
+    Add-MockKdLogLine -Line '02 ffff800b`47a77b28 00007ff6`89b81234     nt!KiSystemServiceCopyEnd+0x25'
+    Add-MockKdLogLine -Line '03 00000098`aef7f618 00000000`00000000     ntdll!NtTerminateProcess+0x14'
+    Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 022c.02a0  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
+    Add-MockKdLogLine -Line 'Not impersonating'
+    Add-MockKdLogLine -Line 'DeviceMap                 ffff8009b851a080'
+    Add-MockKdLogLine -Line 'Owning Process            ffff8009b851a080       Image:         csrss.exe'
+    Add-MockKdLogLine -Line 'Attached Process          N/A            Image:         N/A'
+    Add-MockKdLogLine -Line 'Wait Start TickCount      182835891      Ticks: 0'
+    Add-MockKdLogLine -Line 'Context Switch Count      5989           IdealProcessor: 3'
+    Add-MockKdLogLine -Line 'Win32 Start Address 0x00007ff6db1be4d0'
+    Add-MockKdLogLine -Line 'Stack Init ffff95818476add0 Current ffff958184769d30'
+    Add-MockKdLogLine -Line 'Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000'
     Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
@@ -315,8 +359,35 @@ function Add-MockKdProcessExit {
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
     Add-MockKdLogLine -Line '    Image: wininit.exe'
+    Add-MockKdLogLine -Line 'kd> .trap @rsp+8'
+    Add-MockKdLogLine -Line 'ErrCode = 00000000'
+    Add-MockKdLogLine -Line 'rax=00000098aef7f728 rbx=0000000000000000 rcx=0000000000000001'
+    Add-MockKdLogLine -Line 'rdx=0000000000000000 rsi=00000098aef7f728 rdi=00000098aef7f700'
+    Add-MockKdLogLine -Line 'rip=00007fff`a5ef2654 rsp=00000098`aef7f618 rbp=00000098`aef7f640'
+    Add-MockKdLogLine -Line ' r8=0000000000000000  r9=0000000000000000 r10=0000000000000000'
+    Add-MockKdLogLine -Line 'r11=0000000000000000 r12=0000000000000000 r13=0000000000000000'
+    Add-MockKdLogLine -Line 'r14=0000000000000001 r15=0000000000000001'
+    Add-MockKdLogLine -Line 'iopl=0         nv up ei pl zr na po nc'
+    Add-MockKdLogLine -Line 'cs=0033  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000246'
+    Add-MockKdLogLine -Line 'csrss.exe'
+    Add-MockKdLogLine -Line 'C:\Windows\System32\csrss.exe'
     Add-MockKdLogLine -Line 'Shutdown occurred at (Sat Nov 29 09:52:48.412 2026 (UTC + 0:00))...unloading all symbol tables.'
     Add-MockKdLogLine -Line '*** PROCESS EXIT ***'
+    Add-MockKdLogLine -Line ' # Child-SP          RetAddr               Call Site'
+    Add-MockKdLogLine -Line '00 ffff800b`47a77a60 fffff804`437f4c90     nt!PspExitProcess+0x1a2'
+    Add-MockKdLogLine -Line '01 ffff800b`47a77b00 fffff804`437f4d10     nt!NtTerminateProcess+0x45'
+    Add-MockKdLogLine -Line '02 ffff800b`47a77b28 00007ff6`89b81234     nt!KiSystemServiceCopyEnd+0x25'
+    Add-MockKdLogLine -Line '03 00000098`aef7f618 00000000`00000000     ntdll!NtTerminateProcess+0x14'
+    Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 0278.034c  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
+    Add-MockKdLogLine -Line 'Not impersonating'
+    Add-MockKdLogLine -Line 'DeviceMap                 ffff8009b851a080'
+    Add-MockKdLogLine -Line 'Owning Process            ffff8009b851a080       Image:         wininit.exe'
+    Add-MockKdLogLine -Line 'Attached Process          N/A            Image:         N/A'
+    Add-MockKdLogLine -Line 'Wait Start TickCount      182835891      Ticks: 0'
+    Add-MockKdLogLine -Line 'Context Switch Count      5989           IdealProcessor: 3'
+    Add-MockKdLogLine -Line 'Win32 Start Address 0x00007ff6db1be4d0'
+    Add-MockKdLogLine -Line 'Stack Init ffff95818476add0 Current ffff958184769d30'
+    Add-MockKdLogLine -Line 'Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000'
     Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
