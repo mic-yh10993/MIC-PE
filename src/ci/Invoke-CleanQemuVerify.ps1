@@ -1937,11 +1937,37 @@ function Write-CleanKdInitScript {
     # interrupts off, when it runs). Both commands end with `g`, so
     # the shutdown proceeds and the round's verdict is unchanged;
     # the evidence lands in micpe-kd.log for the next round.
+    # Round 22: a third shutdown breakpoint, one level up.
+    # Offline symbol work (wininit.pdb from the Microsoft Symbol
+    # Server, GUID 3F925932-B174-FFA8-C402-D012C0574C8C age 1,
+    # resolved with pdbparse) named the round 21 caller: the
+    # shutdown thread is wininit's SystemProcessDeathWorker (Win32
+    # Start Address 0x00007ff6db1be4d0), and the user-mode return
+    # address 0x00007ff6`db1c3905 sits +0x245 inside
+    # wininit!InitiatePanicSystemShutdown (entry RVA 0x436c0,
+    # `int (PUNICODE_STRING, PUNICODE_STRING, ULONG, ULONG)`).
+    # So the guest shuts down because wininit believes a critical
+    # system process died -- the panic path, NOT a Win32 shutdown
+    # request (ExitWindowsEx / InitiateSystemShutdownEx route
+    # through winlogon, never through the death worker, so no
+    # breakpoint on them is added). This breakpoint fires BEFORE
+    # NtShutdownSystem and dumps the stack (which frame called
+    # it), the registers, the two UNICODE_STRING arguments (the
+    # dead process name / message -- `du poi(@rcx+8)`: rcx is a
+    # PUNICODE_STRING, the characters live at Buffer, offset 8)
+    # and the two ULONG arguments positionally with `?`, then the
+    # calling thread and the process list (which process is
+    # MISSING is itself evidence), then `g`. wininit.exe exports
+    # nothing, so `bu` resolves this name ONLY from wininit.pdb
+    # -- Invoke-CleanWininitSymbolPrestage warms the same local
+    # cache with it; if that fetch fails the breakpoint stays
+    # deferred and the round keeps the round 21 behaviour.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
         'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
+        'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -2139,6 +2165,26 @@ function Get-CleanCachedKernelPdb {
     return $null
 }
 
+function Get-CleanCachedWininitPdb {
+    # Round 22: returns the wininit PDB already in the local symbol
+    # cache, or $null. The file is wininit.pdb: symchk stores it
+    # under a GUID-named subfolder of wininit.pdb (the offline
+    # resolution found GUID 3F925932-B174-FFA8-C402-D012C0574C8C
+    # age 1 for this build's wininit.exe), so the search is
+    # recursive; a flat copy beside the cache root (the pre-stage
+    # fallback, see Invoke-CleanWininitSymbolPrestage) is found
+    # the same way. Pure lookup, never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $CacheDir
+    )
+    if (-not (Test-Path -LiteralPath $CacheDir -PathType Container)) { return $null }
+    $pdb = Get-ChildItem -LiteralPath $CacheDir -Filter 'wininit.pdb' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $pdb) { return $pdb }
+    return $null
+}
+
 function Test-CleanSymbolCache {
     # Round 30: $true when the local symbol cache already holds the
     # kernel PDB (symchk stores it under a GUID-named subfolder, so
@@ -2150,6 +2196,19 @@ function Test-CleanSymbolCache {
         [string] $CacheDir
     )
     return ($null -ne (Get-CleanCachedKernelPdb -CacheDir $CacheDir))
+}
+
+function Test-CleanWininitSymbolCache {
+    # Round 22: $true when the local symbol cache already holds
+    # wininit.pdb (symchk stores it under a GUID-named subfolder
+    # of wininit.pdb, so the check is recursive -- see
+    # Get-CleanCachedWininitPdb). Pure predicate, never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $CacheDir
+    )
+    return ($null -ne (Get-CleanCachedWininitPdb -CacheDir $CacheDir))
 }
 
 function Expand-CleanNtoskrnlFromWim {
@@ -2200,6 +2259,60 @@ function Expand-CleanNtoskrnlFromWim {
     $ntoskrnl = Join-Path $DestDir 'ntoskrnl.exe'
     if (Test-Path -LiteralPath $ntoskrnl -PathType Leaf) { return $ntoskrnl }
     Write-Host ('symbol pre-stage: wimlib-imagex exited 0 but no ntoskrnl.exe appeared in {0}' -f $DestDir)
+    return $null
+}
+
+function Expand-CleanWininitFromWim {
+    # Round 22: extracts \Windows\System32\wininit.exe from the
+    # built boot.wim into $DestDir via wimlib-imagex and returns the
+    # extracted path, or $null when wimlib is missing, the WIM is
+    # missing, or the extract fails. Same shape as
+    # Expand-CleanNtoskrnlFromWim (round 30). Never throws -- the
+    # caller logs the reason and continues without pre-staged
+    # wininit symbols (the panic breakpoint then stays deferred
+    # and the round keeps the round 21 behaviour).
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $BootWimPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $WimlibPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $DestDir,
+
+        [int] $TimeoutSec = 60
+    )
+    if (-not (Test-Path -LiteralPath $BootWimPath -PathType Leaf)) {
+        Write-Host ('wininit symbol pre-stage: boot.wim not found at {0}' -f $BootWimPath)
+        return $null
+    }
+    if (-not (Test-Path -LiteralPath $WimlibPath -PathType Leaf)) {
+        Write-Host ('wininit symbol pre-stage: wimlib-imagex not found at {0}' -f $WimlibPath)
+        return $null
+    }
+    if (-not (Test-Path -LiteralPath $DestDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+    }
+    $outFile = Join-Path $DestDir 'wimlib-extract.out'
+    $errFile = Join-Path $DestDir 'wimlib-extract.err'
+    try {
+        $proc = Invoke-CleanProcessToFile -FilePath $WimlibPath `
+            -ArgumentList @('extract', $BootWimPath, '1', '\Windows\System32\wininit.exe', ('--dest-dir={0}' -f $DestDir)) `
+            -OutFile $outFile -ErrFile $errFile -TimeoutSec $TimeoutSec
+        if ($proc.ExitCode -ne 0) {
+            Write-Host ('wininit symbol pre-stage: wimlib-imagex extract exited {0} (see {1})' -f $proc.ExitCode, $errFile)
+            return $null
+        }
+    }
+    catch {
+        Write-Host ('wininit symbol pre-stage: wimlib-imagex extract failed: {0}' -f $_.Exception.Message)
+        return $null
+    }
+    $wininit = Join-Path $DestDir 'wininit.exe'
+    if (Test-Path -LiteralPath $wininit -PathType Leaf) { return $wininit }
+    Write-Host ('wininit symbol pre-stage: wimlib-imagex exited 0 but no wininit.exe appeared in {0}' -f $DestDir)
     return $null
 }
 
@@ -2342,6 +2455,169 @@ function Invoke-CleanSymbolPrestage {
         # holds the PDB. Best-effort cleanup, never throws.
         try {
             $extractDir = Join-Path $WorkDir 'kd-symbol-prestage'
+            if (Test-Path -LiteralPath $extractDir -PathType Container) {
+                Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        catch {}
+    }
+}
+
+function Invoke-CleanWininitSymbolPrestage {
+    # Round 22: warms the SAME local symbol cache with wininit.pdb
+    # BEFORE the KD session starts, so the `bu
+    # wininit!InitiatePanicSystemShutdown` breakpoint resolves from
+    # disk instead of staying deferred forever. wininit.exe exports
+    # NOTHING, so without its PDB the name cannot resolve at all --
+    # the offline resolution (wininit.pdb GUID
+    # 3F925932-B174-FFA8-C402-D012C0574C8C age 1, from the Microsoft
+    # Symbol Server) is what named the round 21 caller, and the
+    # same PDB must be in the cache for the live session. Steps:
+    # (1) skip when already cached; (2) extract wininit.exe from
+    # boot.wim; (3) symchk /v it against the SRV* store; (4)
+    # verify the PDB landed in the cache -- or, failing that, copy
+    # a wininit.pdb that turned up beside the extracted binary
+    # into the cache (a symchk that writes next to its input
+    # instead of into the store; the real symchk never does this,
+    # so the copy is a fallback for the warm-check only and KD's
+    # own lookup still uses the GUID subfolder). Best-effort: any
+    # step may fail and the run continues with the round 21
+    # behaviour; the summary section is APPENDED to the same
+    # micpe-symbol-prestage.txt the kernel pre-stage writes, so
+    # the check round sees both outcomes. Returns @{ Success;
+    # Reason; PdbPath; CacheDir; SummaryPath }. Never throws.
+    [CmdletBinding()]
+    param(
+        [string] $BootWimPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $WorkDir,
+
+        [string] $SymchkPath,
+
+        [string] $WimlibPath,
+
+        [int] $TimeoutSec = 120
+    )
+    $cacheDir = Join-Path $WorkDir 'kd-symbols'
+    $summaryPath = Join-Path $WorkDir 'micpe-symbol-prestage.txt'
+    $finish = {
+        param($success, $reason, $pdbPath, $details)
+        $summary = [System.Collections.Generic.List[string]]::new()
+        $summary.Add('=== wininit symbol pre-stage (round 22) ===')
+        $summary.Add(('wininit outcome: {0}' -f $(if ($success) { 'cached' } else { 'not cached' })))
+        $summary.Add(('wininit reason: {0}' -f $reason))
+        $summary.Add(('wininit cache: {0}' -f $cacheDir))
+        $summary.Add(('wininit pdb: {0}' -f $(if ($pdbPath) { $pdbPath } else { 'none' })))
+        if ($null -ne $details -and $details.Count -gt 0) {
+            $summary.Add('--- wininit symchk diagnostics (round 22) ---')
+            foreach ($d in $details) { $summary.Add($d) }
+        }
+        $summary | Add-Content -LiteralPath $summaryPath -Encoding ASCII
+        return [pscustomobject]@{
+            Success = $success; Reason = $reason; PdbPath = $pdbPath
+            CacheDir = $cacheDir; SummaryPath = $summaryPath
+        }
+    }
+    try {
+        if (Test-CleanWininitSymbolCache -CacheDir $cacheDir) {
+            $pdb = Get-CleanCachedWininitPdb -CacheDir $cacheDir
+            $pdbPath = if ($pdb) { $pdb.FullName } else { $null }
+            return (& $finish $true 'wininit PDB already in the local cache (no download needed)' $pdbPath)
+        }
+        if (-not $BootWimPath -or -not (Test-Path -LiteralPath $BootWimPath -PathType Leaf)) {
+            return (& $finish $false 'no boot.wim path (pre-stage skipped; the panic breakpoint stays deferred)' $null)
+        }
+        $symchk = $SymchkPath
+        if (-not $symchk) {
+            $cdb = Get-CleanCdbPath
+            $symchk = Get-CleanSymchkPath -CdbPath $cdb
+        }
+        if (-not $symchk) {
+            return (& $finish $false 'symchk.exe not found (no Windows SDK Debuggers next to cdb.exe)' $null)
+        }
+        $wimlib = $WimlibPath
+        if (-not $wimlib) { $wimlib = Get-CleanWimlibPath }
+        if (-not $wimlib) {
+            return (& $finish $false 'wimlib-imagex not found (cannot extract wininit.exe from boot.wim)' $null)
+        }
+        $extractDir = Join-Path $WorkDir 'kd-symbol-prestage-wininit'
+        $wininit = Expand-CleanWininitFromWim -BootWimPath $BootWimPath -WimlibPath $wimlib -DestDir $extractDir -TimeoutSec 60
+        if (-not $wininit) {
+            return (& $finish $false 'could not extract wininit.exe from boot.wim (see wimlib-extract.err in kd-symbol-prestage-wininit)' $null)
+        }
+        $wininitBytes = (Get-Item -LiteralPath $wininit -ErrorAction SilentlyContinue).Length
+        $symPath = ('SRV*{0}*https://msdl.microsoft.com/download/symbols' -f $cacheDir)
+        $outFile = Join-Path $WorkDir 'micpe-symbol-prestage-wininit-symchk.out'
+        $errFile = Join-Path $WorkDir 'micpe-symbol-prestage-wininit-symchk.err'
+        $proc = $null
+        try {
+            $proc = Invoke-CleanProcessToFile -FilePath $symchk `
+                -ArgumentList @('/v', $wininit, '/s', $symPath) `
+                -OutFile $outFile -ErrFile $errFile -TimeoutSec $TimeoutSec
+        }
+        catch {
+            return (& $finish $false ('symchk failed to run (timeout {0} s or launch error: {1})' -f $TimeoutSec, $_.Exception.Message) $null)
+        }
+        $symchkDetails = [System.Collections.Generic.List[string]]::new()
+        $symchkDetails.Add(('symchk command: {0} /v {1} /s {2}' -f $symchk, $wininit, $symPath))
+        $symchkDetails.Add(('symchk exit code: {0}' -f $proc.ExitCode))
+        $symchkDetails.Add(('wininit.exe bytes: {0}' -f $(if ($null -ne $wininitBytes) { $wininitBytes } else { 'unknown' })))
+        $outTail = @()
+        if (Test-Path -LiteralPath $outFile) { $outTail = @(Get-Content -LiteralPath $outFile -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 30) }
+        $symchkDetails.Add(('symchk stdout (last {0} non-empty lines):' -f $outTail.Count))
+        if ($outTail.Count -gt 0) { foreach ($t in $outTail) { $symchkDetails.Add(('  {0}' -f $t)) } } else { $symchkDetails.Add('  (empty)') }
+        $errTail = @()
+        if (Test-Path -LiteralPath $errFile) { $errTail = @(Get-Content -LiteralPath $errFile -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 30) }
+        $symchkDetails.Add(('symchk stderr (last {0} non-empty lines):' -f $errTail.Count))
+        if ($errTail.Count -gt 0) { foreach ($t in $errTail) { $symchkDetails.Add(('  {0}' -f $t)) } } else { $symchkDetails.Add('  (empty)') }
+        if ($proc.ExitCode -ne 0) {
+            return (& $finish $false ('symchk exited {0} (see micpe-symbol-prestage-wininit-symchk.err)' -f $proc.ExitCode) $null $symchkDetails)
+        }
+        if (Test-CleanWininitSymbolCache -CacheDir $cacheDir) {
+            $pdb = Get-CleanCachedWininitPdb -CacheDir $cacheDir
+            $pdbPath = if ($pdb) { $pdb.FullName } else { $null }
+            return (& $finish $true 'symchk fetched wininit.pdb into the local cache (the KD session will not download it live)' $pdbPath $symchkDetails)
+        }
+        # symchk exited 0 but the cache is still cold: a PDB beside
+        # the input binary (not in the store) is the only other
+        # place it can be. Copy it into the cache so the warm-check
+        # -- and a second pre-stage call -- see it; KD's own lookup
+        # still needs the GUID subfolder, so this is a fallback,
+        # not a substitute for a real store download.
+        $besideExe = Join-Path (Split-Path $wininit -Parent) 'wininit.pdb'
+        if (Test-Path -LiteralPath $besideExe -PathType Leaf) {
+            try {
+                $flatDir = Join-Path $cacheDir 'wininit.pdb'
+                if (-not (Test-Path -LiteralPath $flatDir -PathType Container)) {
+                    New-Item -ItemType Directory -Path $flatDir -Force | Out-Null
+                }
+                Copy-Item -LiteralPath $besideExe -Destination (Join-Path $flatDir 'wininit.pdb') -Force
+                $symchkDetails.Add(('wininit.pdb copied from beside the binary into the cache (flat copy, no GUID subfolder): {0}' -f $besideExe))
+            }
+            catch {
+                $symchkDetails.Add(('wininit.pdb copy into the cache failed: {0}' -f $_.Exception.Message))
+            }
+        }
+        if (Test-CleanWininitSymbolCache -CacheDir $cacheDir) {
+            $pdb = Get-CleanCachedWininitPdb -CacheDir $cacheDir
+            $pdbPath = if ($pdb) { $pdb.FullName } else { $null }
+            return (& $finish $true 'wininit.pdb found beside the binary and copied into the local cache' $pdbPath $symchkDetails)
+        }
+        return (& $finish $false 'symchk exited 0 but no wininit.pdb appeared in the cache' $null $symchkDetails)
+    }
+    catch {
+        try { return (& $finish $false ('pre-stage aborted: {0}' -f $_.Exception.Message) $null) } catch {}
+        return [pscustomobject]@{
+            Success = $false; Reason = ('pre-stage aborted: {0}' -f $_.Exception.Message); PdbPath = $null
+            CacheDir = $cacheDir; SummaryPath = $summaryPath
+        }
+    }
+    finally {
+        # The extracted wininit.exe is a scratch copy; the cache
+        # holds the PDB. Best-effort cleanup, never throws.
+        try {
+            $extractDir = Join-Path $WorkDir 'kd-symbol-prestage-wininit'
             if (Test-Path -LiteralPath $extractDir -PathType Container) {
                 Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
             }
@@ -2598,10 +2874,27 @@ function Invoke-CleanKdBreakIn {
             }
             catch {}
         }
-        if ($State['Reason'] -eq '') {
-            $State['Reason'] = 'init script markers not seen within budget'
+        if (-not $State['Connected']) {
+            # Round 22: the first boot waits run before the kernel
+            # starts, so kd has not connected yet -- that is not a
+            # failure of the break-in mechanism, and must not be
+            # reported as FAILED (round 21: two FAILED lines before
+            # the 04:57:26 connect, while kd.log proved by 04:57:30
+            # the script had run and the breakpoints had fired).
+            # The next wait retries; only a connected session that
+            # never shows the markers is a real failure.
+            $State['Reason'] = 'kd not connected yet (kernel still booting)'
+            Write-Host ('KD break-in: not connected yet ({0}); will retry in the next wait' -f $State['Reason'])
         }
-        Write-Host ('KD break-in: FAILED ({0}); breakpoints not confirmed' -f $State['Reason'])
+        else {
+            if ($State['Reason'] -eq '' -or $State['Reason'] -eq 'kd not connected yet (kernel still booting)') {
+                # The not-connected reason is stale (an earlier
+                # wait ended before the connect) -- the session is
+                # connected now and the markers are what is missing.
+                $State['Reason'] = 'init script markers not seen within budget'
+            }
+            Write-Host ('KD break-in: FAILED ({0}); breakpoints not confirmed' -f $State['Reason'])
+        }
     }
     return $State
 }
@@ -3091,6 +3384,10 @@ function ConvertFrom-CleanKdLog {
         ShutdownRequested = $false
         PowerWriteHit   = $false
         ShutdownCallerProcess = $null
+        PanicShutdownHit = $false
+        PanicShutdownCaller = $null
+        PanicShutdownStrings = @()
+        PanicShutdownUlongs = @()
         Reason          = 'KD log is empty (cdb produced no output)'
     }
     if ([string]::IsNullOrWhiteSpace($Content)) { return $result }
@@ -3121,6 +3418,10 @@ function ConvertFrom-CleanKdLog {
         # shut down without NtShutdownSystem).
         if ($l -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $result.ShutdownRequested = $true }
         if ($l -match '^\s*\*\*\* HALPPOWERWRITERESETCOMMAND HIT \*\*\*\s*$') { $result.PowerWriteHit = $true }
+        # Round 22 (seed rerun 22): the panic breakpoint -- the
+        # death worker calling InitiatePanicSystemShutdown, one
+        # level up from NtShutdownSystem.
+        if ($l -match '^\s*\*\*\* PANICSYSTEMSHUTDOWN HIT \*\*\*\s*$') { $result.PanicShutdownHit = $true }
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
@@ -3145,6 +3446,58 @@ function ConvertFrom-CleanKdLog {
                 $m = [regex]::Match($lines[$i], 'Owning Process\s+\S+\s+Image:\s+(\S+)')
                 if ($m.Success) { $result.ShutdownCallerProcess = $m.Groups[1].Value; break }
             }
+        }
+    }
+    # Round 22 (seed rerun 22): name the panic trigger. The
+    # InitiatePanicSystemShutdown breakpoint runs `du poi(@rcx+8)`
+    # / `du poi(@rdx+8)` (the two UNICODE_STRING arguments -- the
+    # dead process name / message), `? @r8` / `? @r9` (the two
+    # ULONGs, in that order -- the DECIMAL side is kept, since
+    # these are small reason codes, unlike the KeBugCheckEx args
+    # where the hex side is the value), then `!thread` (Owning
+    # Process) and `!process`. Scan only the block from the HIT marker to the
+    # `!process` dump header (or the next HIT marker): the `kd>
+    # bu ...` command echo contains the marker text inside its
+    # quotes but no such lines. String lines are single tokens
+    # with no whitespace: the `k` frames and `r` lines all have
+    # spaces or `=`, the `?` lines start with 'Evaluate
+    # expression:', and the break banner
+    # (`wininit!InitiatePanicSystemShutdown:`) carries a `!` --
+    # it is a function label, not a `du` string, and must not be
+    # collected as the dead-process name. A `du` on an unreadable
+    # pointer prints `????...` (skipped) or an error line with
+    # spaces (skipped) -- the strings then stay empty, never
+    # guessed. At most two strings and two ULONGs are kept, in
+    # log order.
+    if ($result.PanicShutdownHit) {
+        $panicIdx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\*\*\* PANICSYSTEMSHUTDOWN HIT \*\*\*\s*$') { $panicIdx = $i; break }
+        }
+        if ($panicIdx -ge 0) {
+            $strings = [System.Collections.Generic.List[string]]::new()
+            $ulongs = [System.Collections.Generic.List[string]]::new()
+            $pastThread = $false
+            for ($i = $panicIdx + 1; $i -lt $lines.Count -and ($i - $panicIdx) -le 80; $i++) {
+                $t = $lines[$i]
+                if ($t -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*') { break }
+                if ($t -match '^\s*\*\*\* .* HIT \*\*\*\s*$') { break }
+                if ($t -match '^THREAD ') { $pastThread = $true }
+                if (-not $pastThread) {
+                    $s = $t.Trim()
+                    if ($strings.Count -lt 2 -and $s -match '^\S+$' -and $s -notmatch '!' -and $s -notmatch '^\?+$' -and $s -notmatch '^\*\*\*' -and $s -notmatch '^0x' -and $s -notmatch '=') {
+                        $strings.Add($s)
+                    }
+                }
+                $e = [regex]::Match($t, 'Evaluate expression:\s*(-?\d+)\s*=\s*[0-9a-fA-F`]+')
+                if ($e.Success -and $ulongs.Count -lt 2) { $ulongs.Add($e.Groups[1].Value) }
+                if ($null -eq $result.PanicShutdownCaller) {
+                    $m = [regex]::Match($t, 'Owning Process\s+\S+\s+Image:\s+(\S+)')
+                    if ($m.Success) { $result.PanicShutdownCaller = $m.Groups[1].Value }
+                }
+            }
+            $result.PanicShutdownStrings = $strings.ToArray()
+            $result.PanicShutdownUlongs = $ulongs.ToArray()
         }
     }
     $result.BrokeIn = ($markerIdx -ge 0)
@@ -3930,6 +4283,7 @@ $qemuArgs = Get-CleanQemuArgList -IsoPath $IsoPath -OvmfPath $OvmfPath -VarsPath
 # via -SymbolPrestagePath on the capture call below.
 $symbolPrestageSummary = Join-Path $WorkDir 'micpe-symbol-prestage.txt'
 $script:symbolPrestageResult = $null
+$script:wininitPrestageResult = $null
 if (-not $NoKdSession) {
     try {
         $script:symbolPrestageResult = Invoke-CleanSymbolPrestage -BootWimPath $BootWimPath -WorkDir $WorkDir -TimeoutSec 120
@@ -3940,6 +4294,21 @@ if (-not $NoKdSession) {
     catch {
         Write-Host "!!! symbol pre-stage failed (diagnostic only, continuing with the SRV* symbol path): $($_.Exception.Message)"
         $script:symbolPrestageResult = $null
+    }
+    # Round 22: warm wininit.pdb into the SAME cache, in the same
+    # try block, so the panic breakpoint can resolve. Best-effort
+    # like the kernel pre-stage: a failed fetch only means the
+    # breakpoint stays deferred and the round keeps the round 21
+    # behaviour.
+    try {
+        $script:wininitPrestageResult = Invoke-CleanWininitSymbolPrestage -BootWimPath $BootWimPath -WorkDir $WorkDir -TimeoutSec 120
+        if ($null -ne $script:wininitPrestageResult) {
+            Write-Host ('wininit symbol pre-stage: {0}' -f $script:wininitPrestageResult.Reason)
+        }
+    }
+    catch {
+        Write-Host "!!! wininit symbol pre-stage failed (diagnostic only, continuing without wininit symbols): $($_.Exception.Message)"
+        $script:wininitPrestageResult = $null
     }
 }
 
@@ -4253,7 +4622,19 @@ try {
         # Round 21: name the caller in the verdict when the parser
         # found one (from the !thread Owning Process line).
         $caller = if ($kdShutdown.ShutdownCallerProcess) { ('; shutdown caller: {0}' -f $kdShutdown.ShutdownCallerProcess) } else { '' }
-        throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller)
+        # Round 22: name the panic trigger when the
+        # InitiatePanicSystemShutdown breakpoint fired first -- the
+        # `du` strings (dead process name / message) and/or the
+        # panic caller. Empty strings mean the trigger is still
+        # unknown, not that there was none.
+        $panic = ''
+        if ($kdShutdown.PanicShutdownHit) {
+            $what = @()
+            if ($kdShutdown.PanicShutdownStrings -and $kdShutdown.PanicShutdownStrings.Count -gt 0) { $what += ($kdShutdown.PanicShutdownStrings -join ', ') }
+            if ($kdShutdown.PanicShutdownCaller) { $what += ('panic caller: {0}' -f $kdShutdown.PanicShutdownCaller) }
+            if ($what.Count -gt 0) { $panic = ('; panic shutdown trigger: {0}' -f ($what -join '; ')) }
+        }
+        throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}{1}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller, $panic)
     }
     if ($blackScreenError) { throw $blackScreenError }
     if ($kdCaptured -and $classifications.Count -gt 0 -and @($classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -eq 0) {

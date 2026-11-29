@@ -29,6 +29,16 @@
 #     on the real round 20 micpe-kd.log (!thread names winlogon.exe,
 #     !peb lists winlogon.exe/ntdll.dll) -- the guest shuts itself
 #     down and hits the shutdown breakpoint.
+#   -panichit       : once the init script has run, append a fake
+#     PANICSYSTEMSHUTDOWN HIT block modeled on the real round 21
+#     micpe-kd.log shape -- the death worker (SystemProcessDeath
+#     Worker, Win32 Start Address 0x00007ff6db1be4d0) calling
+#     InitiatePanicSystemShutdown, with the two `du` strings
+#     (csrss.exe, C:\Windows\System32\csrss.exe), the two ULONGs
+#     (r8=1, r9=0), !thread naming wininit.exe, and a !process
+#     dump with csrss.exe MISSING (it is the dead process). Fires
+#     BEFORE -shutdownhit at both call sites: the panic call is
+#     what reaches NtShutdownSystem.
 # Default (no flags): the round 18 behaviour -- the target never
 # breaks in on its own, so without a '.break' on stdin the -c script
 # never runs and no KD-INIT marker ever appears.
@@ -43,6 +53,7 @@ $noCOnBreak = $false
 $bonc = $false
 $breakOnModuleLoad = $false
 $shutdownHit = $false
+$panicHit = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-logo' -and ($i + 1) -lt $args.Count) { $logo = $args[$i + 1] }
     if ($args[$i] -eq '-c' -and ($i + 1) -lt $args.Count) {
@@ -54,6 +65,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-bonc') { $bonc = $true }
     if ($args[$i] -eq '-d') { $breakOnModuleLoad = $true }
     if ($args[$i] -eq '-shutdownhit') { $shutdownHit = $true }
+    if ($args[$i] -eq '-panichit') { $panicHit = $true }
 }
 if (-not $logo) { exit 1 }
 
@@ -66,6 +78,59 @@ $script:mockBpCount = 0
 $script:mockPendingLines = @()
 $script:mockScriptRan = $false
 $script:mockHitEmitted = $false
+$script:mockPanicHitEmitted = $false
+
+function Add-MockKdPanicHit {
+    # Round 22: a fake PANICSYSTEMSHUTDOWN HIT block, modeled on
+    # the real round 21 micpe-kd.log shape -- the thread that calls
+    # NtShutdownSystem is wininit's SystemProcessDeathWorker (Win32
+    # Start Address 0x00007ff6db1be4d0, thread Cid 027c.0350), so
+    # the panic call happens first: this block names the dead
+    # process (the `du` strings: csrss.exe and its full path --
+    # modeled, the real strings are unknown; the mock only proves
+    # the wiring) and the two ULONGs (r8=1, r9=0), then !thread
+    # (Owning Process wininit.exe) and a !process dump that is
+    # MISSING csrss.exe (it died -- that is why wininit panics).
+    # Emitted once, only after the init script ran (so the
+    # breakpoints were actually set).
+    if ($script:mockPanicHitEmitted) { return }
+    $script:mockPanicHitEmitted = $true
+    Add-MockKdLogLine -Line '*** PANICSYSTEMSHUTDOWN HIT ***'
+    Add-MockKdLogLine -Line ' # Child-SP          RetAddr               Call Site'
+    Add-MockKdLogLine -Line '00 ffff800b`47a77a60 fffff804`437f4c90     wininit!InitiatePanicSystemShutdown'
+    Add-MockKdLogLine -Line '01 ffff800b`47a77b00 00007ff6`db1c3905     wininit!SystemProcessDeathWorker+0x1a0'
+    Add-MockKdLogLine -Line '02 00000098`aef7f618 00000000`00000000     ntdll!RtlUserThreadStart+0x28'
+    Add-MockKdLogLine -Line 'rax=fffff802583f4c90 rbx=ffff8009b86e4080 rcx=0000000000000001'
+    Add-MockKdLogLine -Line 'rdx=0000000000000000 rsi=00000098aef7f728 rdi=0000000000000000'
+    Add-MockKdLogLine -Line 'rip=fffff802583f4c90 rsp=ffffa9088723f9d8 rbp=ffffa9088723fa60'
+    Add-MockKdLogLine -Line ' r8=00000098aef7f518  r9=0000000000000000 r10=fffff802583f4c90'
+    Add-MockKdLogLine -Line 'r11=0000000000527e20 r12=0000000000000000 r13=00007ff6dc172208'
+    Add-MockKdLogLine -Line 'r14=0000000000000001 r15=0000000000000001'
+    Add-MockKdLogLine -Line 'iopl=0         nv up ei pl zr na po nc'
+    Add-MockKdLogLine -Line 'cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246'
+    Add-MockKdLogLine -Line 'wininit!InitiatePanicSystemShutdown:'
+    Add-MockKdLogLine -Line '00007ff6`db1c36c0 48895c2410      mov     qword ptr [rsp+10h],rbx'
+    Add-MockKdLogLine -Line 'csrss.exe'
+    Add-MockKdLogLine -Line 'C:\Windows\System32\csrss.exe'
+    Add-MockKdLogLine -Line 'Evaluate expression: 1 = 0000000000000001'
+    Add-MockKdLogLine -Line 'Evaluate expression: 0 = 0000000000000000'
+    Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 027c.0350  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
+    Add-MockKdLogLine -Line 'Not impersonating'
+    Add-MockKdLogLine -Line 'DeviceMap                 ffff8009b851a080'
+    Add-MockKdLogLine -Line 'Owning Process            ffff8009b851a080       Image:         wininit.exe'
+    Add-MockKdLogLine -Line 'Attached Process          N/A            Image:         N/A'
+    Add-MockKdLogLine -Line 'Wait Start TickCount      182835891      Ticks: 0'
+    Add-MockKdLogLine -Line 'Context Switch Count      5989           IdealProcessor: 3'
+    Add-MockKdLogLine -Line 'Win32 Start Address 0x00007ff6db1be4d0'
+    Add-MockKdLogLine -Line 'Stack Init ffff95818476add0 Current ffff958184769d30'
+    Add-MockKdLogLine -Line 'Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000'
+    Add-MockKdLogLine -Line '**** NT ACTIVE PROCESS DUMP ****'
+    Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
+    Add-MockKdLogLine -Line '    SessionId: 1  Cid: 027c    Peb: 98aea38000  ParentCid: 0274'
+    Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
+    Add-MockKdLogLine -Line '    Image: wininit.exe'
+    Add-MockKdLogLine -Line 'Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.'
+}
 
 function Add-MockKdShutdownHit {
     # Round 21: a fake NTSHUTDOWNSYSTEM HIT block, modeled on the
@@ -205,6 +270,11 @@ if (-not $noConnect) {
     }
 }
 
+if ($panicHit -and $script:mockScriptRan) {
+    # The init script ran at connect (e.g. -bonc): the guest runs
+    # on, wininit panics first, then reaches NtShutdownSystem.
+    Add-MockKdPanicHit
+}
 if ($shutdownHit -and $script:mockScriptRan) {
     # The init script ran at connect (e.g. -bonc): the guest runs
     # on and shuts itself down, hitting the shutdown breakpoint.
@@ -242,6 +312,12 @@ while ($true) {
         # A debugger command typed at the prompt (the stage-2 replay
         # sends the init lines one by one).
         $null = Invoke-MockKdScriptLine -Line $t
+    }
+    if ($panicHit -and $script:mockScriptRan) {
+        # The init script ran at this break-in (e.g. a .break after
+        # connect): wininit panics first, then reaches
+        # NtShutdownSystem.
+        Add-MockKdPanicHit
     }
     if ($shutdownHit -and $script:mockScriptRan) {
         # The init script ran at this break-in (e.g. a .break after

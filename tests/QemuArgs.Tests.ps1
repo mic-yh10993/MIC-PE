@@ -2236,18 +2236,20 @@ Describe 'Round 27 KD launch probe' {
         # nothing about `bu`; round 34 changes the transport, so the
         # breakpoint must be there in the same round to catch the
         # parameters once the script runs. Round 18 (seed rerun 18):
-        # two shutdown breakpoints follow the KeBugCheckEx one, so
-        # the script is 8 lines.
-        $lines.Count | Should -Be 8
+        # two shutdown breakpoints follow the KeBugCheckEx one, and
+        # round 22 adds the wininit panic breakpoint after them, so
+        # the script is 9 lines.
+        $lines.Count | Should -Be 9
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match 'KEBUGCHECKEX HIT'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $lines[4] | Should -Be 'bl'
-        $lines[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[6] | Should -Be 'g'
-        $lines[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[5] | Should -Be 'bl'
+        $lines[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[7] | Should -Be 'g'
+        $lines[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'finds kd.exe next to cdb.exe and returns null when it is absent' {
@@ -2715,14 +2717,16 @@ DBGHELP: Timeout to store: d:\a\mic-pe\mic-pe\verify-clean-out\kd-symbols*https:
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
         # Round 18 (seed rerun 18): two shutdown breakpoints sit
-        # between the KeBugCheckEx one and `bl`.
+        # between the KeBugCheckEx one and `bl`; round 22 adds the
+        # wininit panic breakpoint after them.
         $init[2] | Should -Match 'bu nt!NtShutdownSystem'
         $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $init[4] | Should -Be 'bl'
-        $init[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[6] | Should -Be 'g'
-        $init[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
-        $init.Count | Should -Be 8
+        $init[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $init[5] | Should -Be 'bl'
+        $init[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[7] | Should -Be 'g'
+        $init[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init.Count | Should -Be 9
     }
 
     It 'locates symchk.exe next to cdb.exe and returns null without it' {
@@ -3157,16 +3161,17 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # the script runs.
         Write-CleanKdInitScript -InitScriptPath $script:r33KdInit
         $init = Get-Content -LiteralPath $script:r33KdInit
-        $init.Count | Should -Be 8
+        $init.Count | Should -Be 9
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
         $init[1] | Should -Match 'du poi\(@r8\+8\)'
         $init[2] | Should -Match 'bu nt!NtShutdownSystem'
         $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $init[4] | Should -Be 'bl'
-        $init[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[6] | Should -Be 'g'
-        $init[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $init[5] | Should -Be 'bl'
+        $init[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[7] | Should -Be 'g'
+        $init[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'keeps the breakpoint design in the session header comment for round 34' {
@@ -3517,7 +3522,7 @@ Evaluate expression: 18446744073709551640 = ffffffffc0000428
     It 'writes the init script with the five explicit register prints, in order, and no .if (round 36)' {
         Write-CleanKdInitScript -InitScriptPath $script:r36KdInit
         $lines = Get-Content -LiteralPath $script:r36KdInit
-        $lines.Count | Should -Be 8
+        $lines.Count | Should -Be 9
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match '\? @rcx; \? @rdx; \? @r8; \? @r9; \? poi\(@rsp\+0x20\)'
         # The `du` lines stay (they are the 0x5A strings), but no
@@ -3676,10 +3681,10 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
 '@
     }
 
-    It 'writes the init script with the two shutdown breakpoints (round 18)' {
+    It 'writes the init script with the shutdown breakpoints (round 18, round 22 adds the panic one)' {
         Write-CleanKdInitScript -InitScriptPath $script:r18KdInit
         $lines = Get-Content -LiteralPath $script:r18KdInit
-        $lines.Count | Should -Be 8
+        $lines.Count | Should -Be 9
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -3696,10 +3701,22 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # The power-write breakpoint is minimal (the system is
         # mid-shutdown, interrupts off): stack + registers only.
         $lines[3] | Should -Match '\bk\b; r; g"$'
-        $lines[4] | Should -Be 'bl'
-        $lines[5] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[6] | Should -Be 'g'
-        $lines[7] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        # Round 22: the panic breakpoint catches the trigger one
+        # level up -- wininit's death worker calling
+        # InitiatePanicSystemShutdown. It dumps the stack (which
+        # frame called it), the registers, the two UNICODE_STRING
+        # arguments (the dead process name / message, via `du
+        # poi(@rcx+8)` -- rcx is a PUNICODE_STRING, not the
+        # characters) and the two ULONG arguments, then the
+        # calling thread and the process list, then resumes.
+        $lines[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[4] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $lines[4] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
+        $lines[4] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[5] | Should -Be 'bl'
+        $lines[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[7] | Should -Be 'g'
+        $lines[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
         ($lines -join "`n") | Should -Not -Match '\.if'
@@ -4398,7 +4415,7 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with !thread and !peb in the NtShutdownSystem breakpoint (round 21)' {
         Write-CleanKdInitScript -InitScriptPath $script:r21KdInit
         $lines = Get-Content -LiteralPath $script:r21KdInit
-        $lines.Count | Should -Be 8
+        $lines.Count | Should -Be 9
         $lines[0] | Should -Match '^\s*\.echo \*\*\* KD-INIT START \*\*\*\s*$'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
@@ -4408,8 +4425,8 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         # trailing `g` lets the shutdown proceed.
         $lines[2] | Should -Match '\bk\b; r; !thread; !peb; !process 0 0; g"$'
         $lines[2] | Should -Not -Match '\.if'
-        $lines[6] | Should -Match '^\s*g\s*$'
-        $lines[7] | Should -Match 'KD-INIT G ISSUED'
+        $lines[7] | Should -Match '^\s*g\s*$'
+        $lines[8] | Should -Match 'KD-INIT G ISSUED'
     }
 
     It 'parses the shutdown caller process from the !thread Owning Process line (round 21)' {
@@ -4552,5 +4569,517 @@ Kernel Debugger connection established.
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
         )
         Get-CleanBlackScreenGateError -Classifications $allBlack -KdCaptured $false | Should -Match 'every screenshot is a black screen'
+    }
+}
+
+Describe 'Round 42 seed (rerun 22) KD panic shutdown trigger' {
+    BeforeAll {
+        # Same dot-source pattern as the round 19/20/21 blocks.
+        $script:r22Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r22-$(Get-Random)"
+        $script:r22Share = Join-Path $script:r22Dir 'share'
+        New-Item -ItemType Directory -Path $script:r22Share -Force | Out-Null
+        $script:r22Iso = Join-Path $script:r22Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r22Iso -Force | Out-Null
+        $script:r22Work = Join-Path $script:r22Dir 'work'
+        New-Item -ItemType Directory -Path $script:r22Work -Force | Out-Null
+        $script:r22Code = Join-Path $script:r22Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r22Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r22Iso -OvmfPath $script:r22Code -WorkDir $script:r22Work
+        $script:r22Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r22KdInit = Join-Path $script:r22Work 'kd-init.txt'
+        $script:r22MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r22Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R22MockKd {
+            # Same launcher as the round 19/20/21 blocks: MockKd.ps1
+            # with the argv Start-CleanKdSession builds, stdin
+            # redirected; ExtraArgs appends mock-only flags such
+            # as -bonc, -shutdownhit and -panichit (the mock appends
+            # a fake PANICSYSTEMSHUTDOWN HIT block, then a fake
+            # NTSHUTDOWNSYSTEM HIT block, once the init script ran).
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r22Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r22MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R22MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+
+        # Synthetic kdnet transcript modeled on the REAL round 21
+        # micpe-kd.log (main-dialogue-verified): the shutdown
+        # thread is wininit's SystemProcessDeathWorker (Win32 Start
+        # Address 0x00007ff6db1be4d0), the user-mode return address
+        # 0x00007ff6`db1c3905 sits inside
+        # wininit!InitiatePanicSystemShutdown (offline symbol
+        # resolution via wininit.pdb: entry RVA 0x436c0, the return
+        # is +0x245 into it), and the ntdll frame
+        # 0x00007ffa`3c772654 is the syscall stub. The panic block
+        # below is the NEW evidence this round collects: the
+        # InitiatePanicSystemShutdown breakpoint fires FIRST (the
+        # death worker calls it), its two `du` lines name the dead
+        # process (modeled here as csrss.exe -- the real strings
+        # are unknown until CI runs; the mock only proves the
+        # plumbing), and the process dump lacks csrss.exe (it died).
+        # The NtShutdownSystem block follows, with wininit.exe as
+        # the caller -- the real round 21 finding (the round 21
+        # test modeled winlogon.exe from the round 20 log; the real
+        # round 21 log named wininit.exe).
+        $script:r22KdLogPanic = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 04:57:26.153 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff804`437f4c90     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff804`437f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff804`437f4c90     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+     3 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+
+*** KD-INIT BU ISSUED ***
+KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
+We are running at normal mode.
+refs.sys loaded.
+refs.sys loaded.
+KDTARGET: Refreshing KD connection
+*** PANICSYSTEMSHUTDOWN HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffff800b`47a77a60 fffff804`437f4c90     wininit!InitiatePanicSystemShutdown
+01 ffff800b`47a77a68 00007ff6`db1be4d0     wininit!SystemProcessDeathWorker+0x1a0
+02 ffff800b`47a77a70 00007ffa`3c7a0000     ntdll!RtlUserThreadStart+0x28
+rax=00000006d6dff600 rbx=ffffce07f3df2080 rcx=00000006d6dff600
+rdx=00000006d6dff620 rsi=00000006d6dff608 rdi=0000000000000000
+rip=00007ff6`db1c36c0 rsp=ffff800b47a77a60 rbp=ffff800b47a77a68
+ r8=0000000000000001  r9=0000000000000000 r10=0000000000000000
+r11=0000000000527e20 r12=0000000000000000 r13=00007ff6db202208
+r14=0000000000000001 r15=0000000000000001
+iopl=0         nv up ei pl zr na po nc
+cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246
+wininit!InitiatePanicSystemShutdown:
+00007ff6`db1c36c0 48895c2410      mov     qword ptr [rsp+10h],rbx
+csrss.exe
+C:\Windows\System32\csrss.exe
+Evaluate expression: 1 = 00000000`00000001
+Evaluate expression: 0 = 00000000`00000000
+THREAD ffffce07f3df2080  Cid 027c.0350  Teb: 00000006d6882000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+DeviceMap                 ffffaa8ed9807210
+Owning Process            ffffce07f3cd6080       Image:         wininit.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      4110           Ticks: 3842 (0:00:01:00.031)
+Context Switch Count      4              IdealProcessor: 2
+Win32 Start Address 0x00007ff6db1be4d0
+Stack Init ffff800b47a77b70 Current ffff800b47a775b0
+Base ffff800b47a78000 Limit ffff800b47a71000 Call 0000000000000000
+PEB at 00000006d686f000
+    InheritedAddressSpace:    No
+    ReadImageFileExecOptions: No
+    BeingDebugged:            No
+    ImageBaseAddress:         00007ff6db180000
+    Ldr                       00007ffa3c854380
+    Ldr.Initialized:          Yes
+    Ldr.InMemoryOrderModuleList:         0000016aa0603d80 . 0000016aa0624090
+                    Base TimeStamp                     Module
+            7ff6db180000 37061eee Apr 03 14:00:14 1999 C:\windows\system32\wininit.exe
+            7ffa3c6d0000 a97a9ed6 Feb 07 13:19:18 2060 C:\windows\SYSTEM32\ntdll.dll
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffffce07f06f4040
+    SessionId: none  Cid: 0004    Peb: 00000000  ParentCid: 0000
+    DirBase: 00242000  ObjectTable: ffffe50211e04cc0  HandleCount: 1919.
+    Image: System
+PROCESS ffffce07f3cd6080
+    SessionId: 0  Cid: 027c    Peb: 98aea38000  ParentCid: 0228
+    DirBase: 02b97000  ObjectTable: ffffe50216caf6c0  HandleCount: 102.
+    Image: wininit.exe
+PROCESS ffffce07f3cd6080
+    SessionId: 1  Cid: 02d8    Peb: f6ef7b4000  ParentCid: 0274
+    DirBase: 111937000  ObjectTable: ffffe50216f8b4c0  HandleCount: 110.
+    Image: winlogon.exe
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffff800b`47a779d8 fffff804`4363dce5     nt!NtShutdownSystem
+01 ffff800b`47a779e0 00007ffa`3c772654     nt!KiSystemServiceCopyEnd+0x25
+02 00000006`d6dff4f8 00007ff6`db1c3905     0x00007ffa`3c772654
+03 00000006`d6dff500 00000000`00000000     0x00007ff6`db1c3905
+rax=fffff804437f4c90 rbx=ffffce07f3df2080 rcx=0000000000000001
+rdx=0000000000000000 rsi=00000006d6dff608 rdi=0000000000000000
+rip=fffff804437f4c90 rsp=ffff800b47a779d8 rbp=ffff800b47a77a60
+ r8=00000006d6dff3f8  r9=0000000000000000 r10=fffff804437f4c90
+r11=0000000000527e20 r12=0000000000000000 r13=00007ff6db202208
+r14=0000000000000001 r15=0000000000000001
+iopl=0         nv up ei pl zr na po nc
+cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246
+nt!NtShutdownSystem:
+fffff804`437f4c90 4883ec28        sub     rsp,28h
+THREAD ffffce07f3df2080  Cid 027c.0350  Teb: 00000006d6882000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+DeviceMap                 ffffaa8ed9807210
+Owning Process            ffffce07f3cd6080       Image:         wininit.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      4110           Ticks: 3842 (0:00:01:00.031)
+Context Switch Count      4              IdealProcessor: 2
+Win32 Start Address 0x00007ff6db1be4d0
+Stack Init ffff800b47a77b70 Current ffff800b47a775b0
+Base ffff800b47a78000 Limit ffff800b47a71000 Call 0000000000000000
+PEB at 00000006d686f000
+    InheritedAddressSpace:    No
+    ReadImageFileExecOptions: No
+    BeingDebugged:            No
+    ImageBaseAddress:         00007ff6db180000
+    Ldr                       00007ffa3c854380
+    Ldr.Initialized:          Yes
+    Ldr.InMemoryOrderModuleList:         0000016aa0603d80 . 0000016aa0624090
+                    Base TimeStamp                     Module
+            7ff6db180000 37061eee Apr 03 14:00:14 1999 C:\windows\system32\wininit.exe
+            7ffa3c6d0000 a97a9ed6 Feb 07 13:19:18 2060 C:\windows\SYSTEM32\ntdll.dll
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffffce07f06f4040
+    SessionId: none  Cid: 0004    Peb: 00000000  ParentCid: 0000
+    DirBase: 00242000  ObjectTable: ffffe50211e04cc0  HandleCount: 1919.
+    Image: System
+PROCESS ffffce07f3cd6080
+    SessionId: 0  Cid: 027c    Peb: 98aea38000  ParentCid: 0228
+    DirBase: 02b97000  ObjectTable: ffffe50216caf6c0  HandleCount: 102.
+    Image: wininit.exe
+PROCESS ffffce07f3cd6080
+    SessionId: 1  Cid: 02d8    Peb: f6ef7b4000  ParentCid: 0274
+    DirBase: 111937000  ObjectTable: ffffe50216caf9c0  HandleCount: 110.
+    Image: winlogon.exe
+Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+
+        # Same shape, but the `du` lines printed `????` (the
+        # UNICODE_STRING pointers were unreadable) -- the hit is
+        # still captured, the strings stay empty, never guessed.
+        $script:r22KdLogPanicNoStrings = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 04:57:26.153 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+*** KD-INIT BU ISSUED ***
+KDTARGET: Refreshing KD connection
+*** PANICSYSTEMSHUTDOWN HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffff800b`47a77a60 fffff804`437f4c90     wininit!InitiatePanicSystemShutdown
+01 ffff800b`47a77a68 00007ff6`db1be4d0     wininit!SystemProcessDeathWorker+0x1a0
+wininit!InitiatePanicSystemShutdown:
+00007ff6`db1c36c0 48895c2410      mov     qword ptr [rsp+10h],rbx
+????????????????????????????????????????
+????????????????????????????????????????
+Evaluate expression: 1 = 00000000`00000001
+Evaluate expression: 0 = 00000000`00000000
+THREAD ffffce07f3df2080  Cid 027c.0350  Teb: 00000006d6882000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+DeviceMap                 ffffaa8ed9807210
+Owning Process            ffffce07f3cd6080       Image:         wininit.exe
+Attached Process          N/A            Image:         N/A
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffffce07f06f4040
+    SessionId: none  Cid: 0004    Peb: 00000000  ParentCid: 0000
+    DirBase: 00242000  ObjectTable: ffffe50211e04cc0  HandleCount: 1919.
+    Image: System
+Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+    }
+
+    AfterAll {
+        foreach ($p in $script:r22MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r22Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'writes the init script with the wininit panic breakpoint (round 22)' {
+        Write-CleanKdInitScript -InitScriptPath $script:r22KdInit
+        $lines = Get-Content -LiteralPath $script:r22KdInit
+        $lines.Count | Should -Be 9
+        $lines[0] | Should -Be '.echo *** KD-INIT START ***'
+        $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
+        $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        # Round 22: the panic breakpoint catches the trigger one
+        # level up. rcx/rdx are PUNICODE_STRINGs (pointers to the
+        # struct), so the strings come from `du poi(@rcx+8)` /
+        # `du poi(@rdx+8)` -- the Buffer field at offset 8 -- the
+        # same shape the KeBugCheckEx breakpoint uses for its
+        # UNICODE_STRING args. r8/r9 are the two ULONGs, printed
+        # positionally with `?`. No `.if`: a command that fails to
+        # parse would swallow `g` and freeze the guest mid-shutdown.
+        $lines[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[4] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $lines[4] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
+        $lines[4] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[4] | Should -Not -Match '\.if'
+        $lines[5] | Should -Be 'bl'
+        $lines[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[7] | Should -Be 'g'
+        $lines[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+    }
+
+    It 'parses the panic shutdown trigger from the InitiatePanicSystemShutdown hit (round 22)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r22KdLogPanic -Transport 'kdnet'
+        $parsed.PanicShutdownHit | Should -BeTrue
+        $parsed.PanicShutdownStrings.Count | Should -Be 2
+        $parsed.PanicShutdownStrings[0] | Should -Be 'csrss.exe'
+        $parsed.PanicShutdownStrings[1] | Should -Be 'C:\Windows\System32\csrss.exe'
+        $parsed.PanicShutdownCaller | Should -Be 'wininit.exe'
+        $parsed.PanicShutdownUlongs.Count | Should -Be 2
+        $parsed.PanicShutdownUlongs[0] | Should -Be '1'
+        $parsed.PanicShutdownUlongs[1] | Should -Be '0'
+        # The shutdown itself is still captured, with the same
+        # caller -- the panic block precedes it in the log.
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.InitStarted | Should -BeTrue
+        $parsed.InitBuIssued | Should -BeTrue
+    }
+
+    It 'does not collect the break banner as a panic string (round 22)' {
+        # The debugger prints `wininit!InitiatePanicSystemShutdown:`
+        # (a single token with `!`) between the `r` output and the
+        # `du` lines -- the string collector must skip it, or the
+        # dead-process name would be a function label.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r22KdLogPanic -Transport 'kdnet'
+        $parsed.PanicShutdownStrings | Should -Not -Contain 'wininit!InitiatePanicSystemShutdown:'
+        $parsed.PanicShutdownStrings[0] | Should -Be 'csrss.exe'
+    }
+
+    It 'leaves the panic fields empty when the panic breakpoint never fired (round 22)' {
+        # The round 21 shutdown log has no panic marker: the fields
+        # stay empty, the shutdown is still captured.
+        $log = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 29 02:40:05.635 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+*** KD-INIT BU ISSUED ***
+*** NTSHUTDOWNSYSTEM HIT ***
+THREAD ffff8009b851a080  Cid 02d8.02dc  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffff8009b851a080       Image:         winlogon.exe
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff8009b851a080
+    Image: winlogon.exe
+Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
+        $parsed.PanicShutdownHit | Should -BeFalse
+        $parsed.PanicShutdownStrings.Count | Should -Be 0
+        $parsed.PanicShutdownUlongs.Count | Should -Be 0
+        $parsed.PanicShutdownCaller | Should -BeNullOrEmpty
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'winlogon.exe'
+    }
+
+    It 'keeps the panic hit when the du lines are unreadable, with empty strings (round 22)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r22KdLogPanicNoStrings -Transport 'kdnet'
+        $parsed.PanicShutdownHit | Should -BeTrue
+        $parsed.PanicShutdownStrings.Count | Should -Be 0
+        $parsed.PanicShutdownCaller | Should -Be 'wininit.exe'
+        $parsed.PanicShutdownUlongs.Count | Should -Be 2
+        $parsed.PanicShutdownUlongs[0] | Should -Be '1'
+    }
+
+    It 'does not false-positive the panic marker on the bu command echo (round 22)' {
+        $log = @'
+kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
+        $parsed.PanicShutdownHit | Should -BeFalse
+        $parsed.PanicShutdownStrings.Count | Should -Be 0
+        $parsed.PanicShutdownCaller | Should -BeNullOrEmpty
+    }
+
+    It 'names the panic trigger in the screen-gate verdict when the parser found one (round 22)' {
+        # Execution-level coverage of the verdict throw itself needs
+        # a QEMU run; assert the wiring in the source instead: the
+        # shutdown throw appends the panic trigger (strings and/or
+        # caller) when the parser fields are set.
+        $script:r22Verify | Should -Match 'panic shutdown trigger'
+        $script:r22Verify | Should -Match 'PanicShutdownStrings'
+        $script:r22Verify | Should -Match 'PanicShutdownCaller'
+    }
+
+    It 'mock panic hit: the parser names the dead process end to end (round 22)' {
+        # Same -bonc shape as the round 20/21 mock tests, plus
+        # -panichit and -shutdownhit: the mock appends a fake
+        # PANICSYSTEMSHUTDOWN HIT block (modeled on the real round
+        # 21 kd.log shape) and then a fake NTSHUTDOWNSYSTEM HIT
+        # block once the init script ran, and the parser must name
+        # the dead process from the `du` strings.
+        $log = Join-Path $script:r22Work 'micpe-kd-panichit.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r22KdInit | Out-Null
+        $proc = Start-R22MockKd -KdLogPath $log -InitPath $script:r22KdInit -ExtraArgs @('-bonc', '-panichit', '-shutdownhit')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r22KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $state['BuIssued'] | Should -BeTrue
+        $content = Get-Content -LiteralPath $log -Raw
+        $content | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $content | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
+        $parsed.PanicShutdownHit | Should -BeTrue
+        $parsed.PanicShutdownStrings.Count | Should -Be 2
+        $parsed.PanicShutdownStrings[0] | Should -Be 'csrss.exe'
+        $parsed.PanicShutdownCaller | Should -Be 'wininit.exe'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'winlogon.exe'
+    }
+
+    It 'probe: not connected yet is not a FAILED break-in (round 22)' {
+        # Round 21: the first two break-in calls expired their
+        # budgets BEFORE kd connected (kernel still booting), and
+        # the probe printed FAILED twice -- while kd.log proved by
+        # 04:57:30 the script had run and the breakpoints had
+        # fired. A budget that expires before any connect is "not
+        # yet", not a failure of the mechanism.
+        $log = Join-Path $script:r22Work 'micpe-kd-noconnect.log'
+        $proc = Start-R22MockKd -KdLogPath $log -InitPath $script:r22KdInit -ExtraArgs @('-noconnect')
+        try {
+            $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r22KdInit -State @{} -BudgetSec 6 -PollIntervalSec 1 -InitTimeoutSec 30
+            $state['Done'] | Should -BeFalse
+            $state['Reason'] | Should -Match 'not connected yet'
+            $state['Reason'] | Should -Not -Match 'init script markers not seen within budget'
+        }
+        finally { Stop-R22MockKd -Proc $proc }
+    }
+
+    It 'probe: connected but no markers is still FAILED (round 22)' {
+        # The counter-case to the fix above: kd connected, .break
+        # was sent, but the init script never ran within budget
+        # (the mock -noc-on-break never runs -c on .break, and the
+        # replay deadline is past the budget) -- that IS a failure
+        # of the mechanism and must still report FAILED.
+        $log = Join-Path $script:r22Work 'micpe-kd-nomarkers.log'
+        $proc = Start-R22MockKd -KdLogPath $log -InitPath $script:r22KdInit -ExtraArgs @('-noc-on-break')
+        try {
+            $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r22KdInit -State @{} -BudgetSec 8 -PollIntervalSec 1 -InitTimeoutSec 30
+            $state['Done'] | Should -BeFalse
+            $state['Reason'] | Should -Match 'init script markers not seen within budget'
+        }
+        finally { Stop-R22MockKd -Proc $proc }
+    }
+
+    It 'detects a cached wininit PDB in a GUID subfolder and reports an empty cache as cold (round 22)' {
+        # Same shape as the round 32 kernel-PDB test: symchk
+        # stores the PDB under a GUID-named subfolder.
+        $cache = Join-Path $script:r22Work 'kd-symbols-wininit-test'
+        Test-CleanWininitSymbolCache -CacheDir $cache | Should -BeFalse
+        New-Item -ItemType Directory -Path $cache -Force | Out-Null
+        Test-CleanWininitSymbolCache -CacheDir $cache | Should -BeFalse
+        $guidDir = Join-Path $cache 'wininit.pdb\3F925932B174FFA8C402D012C0574C8C1'
+        New-Item -ItemType Directory -Path $guidDir -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $guidDir 'wininit.pdb') -Force | Out-Null
+        Test-CleanWininitSymbolCache -CacheDir $cache | Should -BeTrue
+        (Get-CleanCachedWininitPdb -CacheDir $cache).Name | Should -Be 'wininit.pdb'
+        Get-CleanCachedWininitPdb -CacheDir (Join-Path $script:r22Work 'no-such-cache') | Should -BeNullOrEmpty
+    }
+
+    It 'pre-stages wininit.pdb with fake wimlib and symchk and writes the summary (round 22)' {
+        if ($IsWindows) {
+            Set-ItResult -Skipped -Because 'the fake wimlib/symchk are Python scripts with shebangs; they only execute directly on Linux'
+        }
+        $fakeWim = Join-Path $script:r22Work 'fake-boot-wininit.wim'
+        New-Item -ItemType File -Path $fakeWim -Force | Out-Null
+        $bin = Join-Path $script:r22Work 'fake-bin-wininit'
+        New-Item -ItemType Directory -Path $bin -Force | Out-Null
+        # Fake wimlib-imagex: `extract <wim> 1 \Windows\System32\wininit.exe --dest-dir=<dir>`
+        # drops a dummy wininit.exe in the dest dir.
+        $fakeWimlib = Join-Path $bin 'wimlib-imagex'
+        Set-Content -LiteralPath $fakeWimlib -Value @(
+            '#!/usr/bin/env python3'
+            'import sys, os'
+            'dest = [a for a in sys.argv if a.startswith("--dest-dir=")][0][len("--dest-dir="):]'
+            'os.makedirs(dest, exist_ok=True)'
+            'open(os.path.join(dest, "wininit.exe"), "wb").write(b"FAKE-WININIT")'
+        ) -Encoding ascii
+        chmod +x $fakeWimlib
+        # Fake symchk: `/v <wininit.exe> /s SRV*<cache>*https://msdl...`
+        # plants wininit.pdb in the cache the way the real symchk does
+        # (a GUID-named subfolder under wininit.pdb).
+        $fakeSymchk = Join-Path $bin 'symchk'
+        Set-Content -LiteralPath $fakeSymchk -Value @(
+            '#!/usr/bin/env python3'
+            'import sys, os'
+            'sym = sys.argv[sys.argv.index("/s") + 1]'
+            'cache = sym.split("*")[1]'
+            'd = os.path.join(cache, "wininit.pdb", "3F925932B174FFA8C402D012C0574C8C1")'
+            'os.makedirs(d, exist_ok=True)'
+            'open(os.path.join(d, "wininit.pdb"), "wb").write(b"FAKE-PDB")'
+        ) -Encoding ascii
+        chmod +x $fakeSymchk
+        $work = Join-Path $script:r22Work 'prestage-wininit-work'
+        New-Item -ItemType Directory -Path $work -Force | Out-Null
+        $result = Invoke-CleanWininitSymbolPrestage -BootWimPath $fakeWim -WorkDir $work -SymchkPath $fakeSymchk -WimlibPath $fakeWimlib -TimeoutSec 30
+        $result.Success | Should -BeTrue
+        $result.PdbPath | Should -Match 'wininit\.pdb'
+        Test-Path -LiteralPath $result.SummaryPath | Should -BeTrue
+        $summary = Get-Content -LiteralPath $result.SummaryPath -Raw
+        $summary | Should -Match 'outcome: cached'
+        $summary | Should -Match 'wininit pdb: .*wininit\.pdb'
+        # Second call: already cached, no download needed.
+        $again = Invoke-CleanWininitSymbolPrestage -BootWimPath $fakeWim -WorkDir $work -SymchkPath $fakeSymchk -WimlibPath $fakeWimlib -TimeoutSec 30
+        $again.Success | Should -BeTrue
+        $again.Reason | Should -Match 'already in the local cache'
+    }
+
+    It 'reports a failed wininit symchk as not cached without throwing (round 22)' {
+        if ($IsWindows) {
+            Set-ItResult -Skipped -Because 'the fake wimlib/symchk are Python scripts with shebangs; they only execute directly on Linux'
+        }
+        $fakeWim = Join-Path $script:r22Work 'fake-boot-wininit2.wim'
+        New-Item -ItemType File -Path $fakeWim -Force | Out-Null
+        $bin = Join-Path $script:r22Work 'fake-bin-wininit2'
+        New-Item -ItemType Directory -Path $bin -Force | Out-Null
+        $fakeWimlib = Join-Path $bin 'wimlib-imagex'
+        Set-Content -LiteralPath $fakeWimlib -Value @(
+            '#!/usr/bin/env python3'
+            'import sys, os'
+            'dest = [a for a in sys.argv if a.startswith("--dest-dir=")][0][len("--dest-dir="):]'
+            'os.makedirs(dest, exist_ok=True)'
+            'open(os.path.join(dest, "wininit.exe"), "wb").write(b"FAKE-WININIT")'
+        ) -Encoding ascii
+        chmod +x $fakeWimlib
+        # Fake symchk that fails: exit 1, no PDB planted.
+        $fakeSymchk = Join-Path $bin 'symchk'
+        Set-Content -LiteralPath $fakeSymchk -Value @('#!/usr/bin/env python3', 'import sys', 'sys.exit(1)') -Encoding ascii
+        chmod +x $fakeSymchk
+        $work = Join-Path $script:r22Work 'prestage-wininit-work-fail'
+        New-Item -ItemType Directory -Path $work -Force | Out-Null
+        $out = @{}
+        { $out.Result = Invoke-CleanWininitSymbolPrestage -BootWimPath $fakeWim -WorkDir $work -SymchkPath $fakeSymchk -WimlibPath $fakeWimlib -TimeoutSec 30 } | Should -Not -Throw
+        $result = $out.Result
+        $result.Success | Should -BeFalse
+        $result.Reason | Should -Match 'symchk exited 1'
+        Test-Path -LiteralPath $result.SummaryPath | Should -BeTrue
+        (Get-Content -LiteralPath $result.SummaryPath -Raw) | Should -Match 'outcome: not cached'
     }
 }
