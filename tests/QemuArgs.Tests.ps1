@@ -3971,3 +3971,213 @@ Describe 'Round 42 seed (rerun 19) KD break-in delivery' {
         $script:r19Verify.IndexOf('Invoke-CleanKdBreakIn -Process') | Should -BeLessThan $script:r19Verify.IndexOf("Label 'boot'")
     }
 }
+
+Describe 'Round 42 seed (rerun 20) KD break on connect' {
+    BeforeAll {
+        # Same dot-source pattern as the round 19 block: the clean
+        # verifier launches QEMU on load, so dot-source it with
+        # -ParseOnly and hand it real temp files for the mandatory paths.
+        $script:r20Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r20-$(Get-Random)"
+        $script:r20Share = Join-Path $script:r20Dir 'share'
+        New-Item -ItemType Directory -Path $script:r20Share -Force | Out-Null
+        $script:r20Iso = Join-Path $script:r20Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r20Iso -Force | Out-Null
+        $script:r20Work = Join-Path $script:r20Dir 'work'
+        New-Item -ItemType Directory -Path $script:r20Work -Force | Out-Null
+        $script:r20Code = Join-Path $script:r20Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r20Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r20Iso -OvmfPath $script:r20Code -WorkDir $script:r20Work
+        $script:r20Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r20MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r20Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R20MockKd {
+            # Same launcher as the round 19 block: MockKd.ps1 with
+            # the argv Start-CleanKdSession builds, stdin redirected.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r20Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r20MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R20MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r20MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r20Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'Get-CleanKdArgList adds -d and -bonc for kdnet when BreakOnConnect is set' {
+        # Microsoft Learn, KD Command-Line Options: -bonc breaks into
+        # the target as soon as the session begins; -d breaks as soon
+        # as a kernel module is loaded. Either one gives the -c
+        # script its first break-in, which kdnet on its own never
+        # delivers (r17-r19: connect at uptime ~2.5 s, no break-in,
+        # no markers). -b is documented as no longer supported, so
+        # it is not used. The flags sit after the -k pair so the
+        # round 34 argv positions (argv[0] -k, argv[1] connect
+        # string) do not move.
+        $argv = Get-CleanKdArgList -KdPort '50002' -WorkDir $script:r20Work -KdLogPath (Join-Path $script:r20Work 'micpe-kd.log') -InitScriptPath (Join-Path $script:r20Work 'kd-init.txt') -Variant 'baseline' -Transport kdnet -BreakOnConnect
+        $argv.Count | Should -Be 10
+        $argv[0] | Should -Be '-k'
+        $argv[1] | Should -Be 'net:port=50002,key=1.2.3.4'
+        $argv[2] | Should -Be '-d'
+        $argv[3] | Should -Be '-bonc'
+        $argv[4] | Should -Be '-y'
+        ($argv -join ' ') | Should -Match '-d -bonc'
+        ($argv -join ' ') | Should -Match '\$\$><'
+    }
+
+    It 'Get-CleanKdArgList does not add the flags without BreakOnConnect, for either transport' {
+        # Opt-in only: the round 34 eight-element kdnet argv and the
+        # serial probe argv are unchanged unless the caller asks.
+        $kdnet = Get-CleanKdArgList -KdPort '50002' -WorkDir $script:r20Work -KdLogPath (Join-Path $script:r20Work 'micpe-kd.log') -InitScriptPath (Join-Path $script:r20Work 'kd-init.txt') -Variant 'baseline' -Transport kdnet
+        $kdnet.Count | Should -Be 8
+        ($kdnet -join ' ') | Should -Not -Match '(^| )-d( |$)'
+        ($kdnet -join ' ') | Should -Not -Match '-bonc'
+        $serial = Get-CleanKdArgList -KdPort '50001' -WorkDir $script:r20Work -KdLogPath (Join-Path $script:r20Work 'micpe-kd.log') -InitScriptPath (Join-Path $script:r20Work 'kd-init.txt') -Variant 'baseline'
+        ($serial -join ' ') | Should -Not -Match '-bonc'
+        ($serial -join ' ') | Should -Not -Match '(^| )-d( |$)'
+    }
+
+    It 'Start-CleanKdSession opts into break-on-connect for kdnet only' {
+        # The real session is the kdnet KD pass; the serial probe
+        # and the control pass must not gain the flags.
+        $script:r20Verify | Should -Match 'Get-CleanKdArgList -KdPort \$KdPort -WorkDir \$WorkDir -KdLogPath \$KdLogPath -InitScriptPath \$InitScriptPath -Variant \$Variant -Transport \$Transport -KdNetKey \$KdNetKey -BreakOnConnect:\(\$Transport -eq ''kdnet''\)'
+    }
+
+    It 'mock breaks in at connect with -bonc: markers appear, no stdin .break needed' {
+        $init = Join-Path $script:r20Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r20Work 'micpe-kd-bonc.log'
+        $proc = Start-R20MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.Connected | Should -BeTrue
+            $result.InitScriptRan | Should -BeTrue
+            $result.BuIssued | Should -BeTrue
+            $result.Done | Should -BeTrue
+            # The flags did the break-in: no forced .break was sent.
+            $result.BreakSent | Should -BeFalse
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Match 'MOCK: break-in via -bonc'
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT START \*\*\*\s*$'
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT BU ISSUED \*\*\*\s*$'
+            $content | Should -Not -Match 'kd> \.break'
+        }
+        finally { Stop-R20MockKd -Proc $proc }
+    }
+
+    It 'mock breaks in at first module load with -d: markers appear, no stdin .break needed' {
+        $init = Join-Path $script:r20Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r20Work 'micpe-kd-d.log'
+        $proc = Start-R20MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-d')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.Connected | Should -BeTrue
+            $result.InitScriptRan | Should -BeTrue
+            $result.BuIssued | Should -BeTrue
+            $result.Done | Should -BeTrue
+            $result.BreakSent | Should -BeFalse
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Match 'MOCK: break-in via -d'
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT START \*\*\*\s*$'
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT BU ISSUED \*\*\*\s*$'
+            $content | Should -Not -Match 'kd> \.break'
+        }
+        finally { Stop-R20MockKd -Proc $proc }
+    }
+
+    It 'stops break attempts once the target has shut down' {
+        # Round 19 waste: attempts 3 and 4 ran against a guest that
+        # had already powered off at 00:32:19. The log already says
+        # so before the helper starts polling here, so no .break
+        # and no replay may be sent at all.
+        $init = Join-Path $script:r20Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r20Work 'micpe-kd-gone.log'
+        @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 00:30:44.979 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+System Uptime: 0 days 0:00:02.637
+We are running at normal mode.
+Shutdown occurred at (Sun Nov 29 00:32:19.596 2026 (UTC + 0:00))...unloading all symbol tables.
+'@ | Set-Content -LiteralPath $log -NoNewline
+        $proc = Start-R20MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-noconnect')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 6 -PollIntervalSec 1 -InitTimeoutSec 3
+            $result.Connected | Should -BeTrue
+            $result.BreakSent | Should -BeFalse
+            $result.Replayed | Should -BeFalse
+            $result.Done | Should -BeFalse
+            $result.Reason | Should -Match 'shut down'
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Not -Match 'kd> \.break'
+            $content | Should -Not -Match 'kd> bu nt!'
+        }
+        finally { Stop-R20MockKd -Proc $proc }
+    }
+
+    It 'black-screen verdict names the firmware screen when only TianoCore rendered' {
+        # Round 19: shot-01 was TianoCore (black 99%), shot-02..08
+        # pure black -- the old text "every screenshot is a black
+        # screen" mislabels the round (r18 lesson). A shot with any
+        # non-black pixel rendered something (the firmware screen);
+        # only all-100%-black is "every screenshot is a black screen".
+        $firmware = @(
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.99 }
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+        )
+        $err = Get-CleanBlackScreenGateError -Classifications $firmware -KdCaptured $false
+        $err | Should -Match 'firmware'
+        $err | Should -Match 'TianoCore'
+        $err | Should -Not -Match 'every screenshot is a black screen'
+        $err | Should -Match 'never reached LogonUI'
+        $allBlack = @(
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+        )
+        Get-CleanBlackScreenGateError -Classifications $allBlack -KdCaptured $false | Should -Match 'every screenshot is a black screen'
+    }
+}

@@ -1984,7 +1984,13 @@ function Get-CleanKdArgList {
         [ValidateSet('serial', 'kdnet')]
         [string] $Transport = 'serial',
 
-        [string] $KdNetKey = '1.2.3.4'
+        [string] $KdNetKey = '1.2.3.4',
+
+        # Round 20 (seed rerun 20): break into the target at
+        # connect time (see the body -- -bonc and -d). Opt-in: the
+        # round 34 eight-element kdnet argv and the serial probe
+        # argv are unchanged unless the caller asks.
+        [switch] $BreakOnConnect
     )
     $symPath = ('SRV*{0}\kd-symbols*https://msdl.microsoft.com/download/symbols' -f $WorkDir)
     $args = [System.Collections.Generic.List[string]]::new()
@@ -1997,6 +2003,23 @@ function Get-CleanKdArgList {
         if ($Variant -eq 'baud') { $com += ',baud=115200' }
     }
     $args.Add($com)
+    if ($BreakOnConnect) {
+        # Round 20 (seed rerun 20): -bonc breaks into the target as
+        # soon as the session begins; -d breaks as soon as a kernel
+        # module is loaded (Microsoft Learn, KD Command-Line
+        # Options). Either one gives the -c script its first
+        # break-in, which kdnet on its own never delivers (r17-r19:
+        # connect at uptime ~2.5 s, target keeps running, no
+        # break-in, no markers -- the -c script only ever ran when
+        # a bugcheck or a CI failure broke in later, r35/r36/r16
+        # attempt 3). -b is documented as no longer supported, so
+        # it is not used. Both flags are inert once the script has
+        # run (the first break-in already happened); they sit after
+        # the -k pair so the round 34 argv positions (argv[0] -k,
+        # argv[1] connect string) do not move.
+        $args.Add('-d')
+        $args.Add('-bonc')
+    }
     if ($Variant -ne 'nosymbols') {
         $args.Add('-y')
         $args.Add($symPath)
@@ -2467,6 +2490,7 @@ function Invoke-CleanKdBreakIn {
     if (-not $State.ContainsKey('InitScriptRan')) { $State['InitScriptRan'] = $false }
     if (-not $State.ContainsKey('BuIssued')) { $State['BuIssued'] = $false }
     if (-not $State.ContainsKey('Reason')) { $State['Reason'] = '' }
+    if (-not $State.ContainsKey('TargetGone')) { $State['TargetGone'] = $false }
     $deadline = [System.DateTime]::UtcNow.AddSeconds($BudgetSec)
     if ($null -eq $Process) {
         # Control pass: no debugger to talk to, just spend the budget.
@@ -2498,7 +2522,18 @@ function Invoke-CleanKdBreakIn {
             if ($left -gt 0) { Start-Sleep -Seconds $left }
             return $State
         }
-        if ($connected -and -not $State['BreakSent'] -and -not $ran) {
+        if (-not $State['TargetGone'] -and ($content -match 'Shutdown occurred')) {
+            # Round 20: the guest powered itself off (r19: attempts
+            # 3 and 4 ran against a guest that had already shut down
+            # at 00:32:19). Stop sending -- a .break, a replay, or
+            # a `g` to a dead target is meaningless -- but keep
+            # spending the budget below so the screenshot timetable
+            # does not shift.
+            $State['TargetGone'] = $true
+            $State['Reason'] = 'target shut down; no further break attempts'
+            Write-Host 'KD break-in: target shut down, no further break attempts'
+        }
+        if ($connected -and -not $State['BreakSent'] -and -not $ran -and -not $State['TargetGone']) {
             # The script has not run yet: force a break-in so the
             # -c script gets its chance. When $ran is already true
             # the script is running (lucky timing: the initial
@@ -2516,7 +2551,7 @@ function Invoke-CleanKdBreakIn {
                 $State['Reason'] = 'stdin write failed'
             }
         }
-        if ($State['BreakSent'] -and -not $State['Replayed'] -and $State['BreakSentAt'] -and
+        if ($State['BreakSent'] -and -not $State['Replayed'] -and $State['BreakSentAt'] -and -not $State['TargetGone'] -and
             (([System.DateTime]::UtcNow - $State['BreakSentAt']).TotalSeconds -ge $InitTimeoutSec)) {
             # The forced break did not run the -c script (the token
             # only fires at the true initial breakpoint). Replay the
@@ -2540,7 +2575,7 @@ function Invoke-CleanKdBreakIn {
         Start-Sleep -Seconds ([Math]::Min($PollIntervalSec, $left))
     }
     if (-not $State['Done']) {
-        if ($State['BreakSent'] -and -not $State['Replayed']) {
+        if ($State['BreakSent'] -and -not $State['Replayed'] -and -not $State['TargetGone']) {
             # Last resort: the target may be sitting stopped at the
             # break prompt with the script still unread -- resume it
             # so the guest keeps running.
@@ -2703,7 +2738,7 @@ function Start-CleanKdSession {
         return $null
     }
     Write-CleanKdInitScript -InitScriptPath $InitScriptPath
-    $argv = Get-CleanKdArgList -KdPort $KdPort -WorkDir $WorkDir -KdLogPath $KdLogPath -InitScriptPath $InitScriptPath -Variant $Variant -Transport $Transport -KdNetKey $KdNetKey
+    $argv = Get-CleanKdArgList -KdPort $KdPort -WorkDir $WorkDir -KdLogPath $KdLogPath -InitScriptPath $InitScriptPath -Variant $Variant -Transport $Transport -KdNetKey $KdNetKey -BreakOnConnect:($Transport -eq 'kdnet')
     Write-Host ('live KD session argv: {0} {1}' -f $debugger, ($argv -join ' '))
     # Round 19: stdin is redirected by New-CleanKdProcessStartInfo
     # so the break-in can send `.break` after the connect appears.
@@ -3252,6 +3287,18 @@ function Get-CleanBlackScreenGateError {
     #   stalled at firmware".
     # - Every shot 'Boot' and no capture: the original black-screen
     #   failure (boot stalled at firmware / no display output).
+    #   Round 20 (seed rerun 20): a shot with any non-black pixel
+    #   rendered something -- in r17-r19 shot-01 was the TianoCore
+    #   firmware screen (black 99%) and only shot-02..08 were pure
+    #   black, so "every screenshot is a black screen" mislabels
+    #   the round (r18 lesson). Only all-100%-black is "every
+    #   screenshot is a black screen". A classification object
+    #   without a BlackFraction property counts as pure black, so
+    #   the round 36 test shape keeps the old message. The lookup
+    #   goes through .PSObject.Properties: this file runs under
+    #   Set-StrictMode -Version Latest, where a direct
+    #   $_.BlackFraction read on an object without that property
+    #   throws PropertyNotFoundException (probe-confirmed).
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -3264,6 +3311,13 @@ function Get-CleanBlackScreenGateError {
     if ($Classifications.Count -eq 0) { return $null }
     if (@($Classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -gt 0) { return $null }
     if ($KdCaptured) { return $null }
+    $firmwareRendered = @($Classifications | Where-Object {
+        $bf = $_.PSObject.Properties['BlackFraction']
+        ($null -ne $bf) -and ($bf.Value -lt 1)
+    }).Count -gt 0
+    if ($firmwareRendered) {
+        return 'QEMU screen check failed: only the firmware (TianoCore) screen rendered, then black (boot stalled after firmware / no display output); the system never reached LogonUI'
+    }
     return 'QEMU screen check failed: every screenshot is a black screen (boot stalled at firmware / no display output); the system never reached LogonUI'
 }
 

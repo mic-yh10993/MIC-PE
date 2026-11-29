@@ -13,6 +13,17 @@
 #     run (the -c token only fires at the true initial breakpoint --
 #     the pessimistic semantics; the break-in must then replay the
 #     init lines via stdin).
+#   -bonc           : break in as soon as the session begins
+#     (Microsoft Learn, KD Command-Line Options: -bonc "will break
+#     into the target as soon as the session begins"). The mock
+#     breaks in right after the connect banner and runs the -c
+#     script -- the real kd.exe with -bonc on its argv does the
+#     same at connect, no stdin involved.
+#   -d              : break in as soon as a kernel module is loaded
+#     (same page: -d "will break into the target computer as soon
+#     as a kernel module is loaded"). The mock breaks in after the
+#     first "refs.sys loaded." line -- the first module load after
+#     connect in the real r19 log.
 # Default (no flags): the round 18 behaviour -- the target never
 # breaks in on its own, so without a '.break' on stdin the -c script
 # never runs and no KD-INIT marker ever appears.
@@ -24,6 +35,8 @@ $init = $null
 $breakAtConnect = $false
 $noConnect = $false
 $noCOnBreak = $false
+$bonc = $false
+$breakOnModuleLoad = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-logo' -and ($i + 1) -lt $args.Count) { $logo = $args[$i + 1] }
     if ($args[$i] -eq '-c' -and ($i + 1) -lt $args.Count) {
@@ -32,6 +45,8 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-breakatconnect') { $breakAtConnect = $true }
     if ($args[$i] -eq '-noconnect') { $noConnect = $true }
     if ($args[$i] -eq '-noc-on-break') { $noCOnBreak = $true }
+    if ($args[$i] -eq '-bonc') { $bonc = $true }
+    if ($args[$i] -eq '-d') { $breakOnModuleLoad = $true }
 }
 if (-not $logo) { exit 1 }
 
@@ -99,7 +114,27 @@ if (-not $noConnect) {
     Add-MockKdLogLine -Line 'Kernel base = 0xfffff807`08400000 PsLoadedModuleList = 0xfffff807`09013010'
     Add-MockKdLogLine -Line 'System Uptime: 0 days 0:00:12.559'
     Add-MockKdLogLine -Line 'We are running at normal mode.'
+    if ($bonc) {
+        # -bonc: break in as soon as the session begins -- right
+        # after connect, before any module loads.
+        Add-MockKdLogLine -Line 'MOCK: break-in via -bonc'
+        Add-MockKdLogLine -Line 'Break instruction exception - code 80000003 (first chance)'
+        if ($init -and (Test-Path -LiteralPath $init)) {
+            Add-MockKdLogLine -Line ('1: kd> $$>' + $init)
+            Invoke-MockKdScript -Lines (Get-Content -LiteralPath $init)
+        }
+    }
     Add-MockKdLogLine -Line 'refs.sys loaded.'
+    if ($breakOnModuleLoad -and -not $bonc) {
+        # -d: break in as soon as a kernel module is loaded -- the
+        # first module load after connect.
+        Add-MockKdLogLine -Line 'MOCK: break-in via -d'
+        Add-MockKdLogLine -Line 'Break instruction exception - code 80000003 (first chance)'
+        if ($init -and (Test-Path -LiteralPath $init)) {
+            Add-MockKdLogLine -Line ('1: kd> $$>' + $init)
+            Invoke-MockKdScript -Lines (Get-Content -LiteralPath $init)
+        }
+    }
     Add-MockKdLogLine -Line 'refs.sys loaded.'
     if ($breakAtConnect -and $init -and (Test-Path -LiteralPath $init)) {
         Invoke-MockKdScript -Lines (Get-Content -LiteralPath $init)
