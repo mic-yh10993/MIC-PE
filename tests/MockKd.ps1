@@ -34,11 +34,13 @@
 #     micpe-kd.log shape -- the death worker (SystemProcessDeath
 #     Worker, Win32 Start Address 0x00007ff6db1be4d0) calling
 #     InitiatePanicSystemShutdown, with the two `du` strings
-#     (csrss.exe, C:\Windows\System32\csrss.exe), the two ULONGs
-#     (r8=1, r9=0), !thread naming wininit.exe, and a !process
-#     dump with csrss.exe MISSING (it is the dead process). Fires
-#     BEFORE -shutdownhit at both call sites: the panic call is
-#     what reaches NtShutdownSystem.
+#     (csrss.exe, C:\Windows\System32\csrss.exe), !thread naming
+#     wininit.exe, and a !process dump with csrss.exe MISSING (it
+#     is the dead process). Round 25: NO `Evaluate expression:`
+#     lines -- the function takes only the two strings, r8/r9 are
+#     not ULONG reason codes (r25 mechanism note), so the command
+#     no longer evaluates them. Fires BEFORE -shutdownhit at both
+#     call sites: the panic call is what reaches NtShutdownSystem.
 #   -wininitload    : once the init script has run, append a fake
 #     wininit.exe load event -- the `sxe ld:wininit` trap firing:
 #     the *** WININIT LOADED *** marker the -c command echoes,
@@ -47,15 +49,23 @@
 #     form) instead of `u`. Fires BEFORE -panichit at both call
 #     sites: the module loads before the death worker calls it.
 #   -processexit    : once the init script has run, append a fake
-#     process-exit sequence modeled on the real round 23
-#     micpe-kd.log -- csrss.exe exits (*** PROCESS EXIT *** +
-#     `!process @rcx 0` naming it), then wininit's death worker
-#     reaches NtShutdownSystem (first `k` unresolved, then
+#     process-exit sequence -- csrss.exe exits (*** PROCESS EXIT ***
+#     + the single PROCESS block `!process @rdx 0` prints, no
+#     dump header), then wininit's death worker reaches
+#     NtShutdownSystem (first `k` unresolved, then
 #     `.reload /user`, then the second `k` resolving
 #     wininit!InitiatePanicSystemShutdown+0x245), then wininit.exe
-#     itself exits during the shutdown. Fires AFTER -wininitload
-#     and BEFORE -panichit at both call sites: the exit is the
-#     trigger, the panic call is what reaches NtShutdownSystem.
+#     itself exits during the shutdown. Round 25: the exit blocks
+#     are the NEW command's shape -- a single PROCESS block per
+#     exit, no `**** NT ACTIVE PROCESS DUMP ****` header (that
+#     header only comes from `!process 0 0`, which the old
+#     `!process @rcx 0` command fell back to when rcx was 0).
+#     The real round 24 log shape (TYPE mismatch + fallback dump
+#     headed by System) is covered by the parser regression test
+#     in QemuArgs.Tests.ps1, not by this mock. Fires AFTER
+#     -wininitload and BEFORE -panichit at both call sites: the
+#     exit is the trigger, the panic call is what reaches
+#     NtShutdownSystem.
 # Default (no flags): the round 18 behaviour -- the target never
 # breaks in on its own, so without a '.break' on stdin the -c script
 # never runs and no KD-INIT marker ever appears.
@@ -122,8 +132,8 @@ function Add-MockKdWininitLoad {
     Add-MockKdLogLine -Line '     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
     Add-MockKdLogLine -Line '     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
     Add-MockKdLogLine -Line '     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
-    Add-MockKdLogLine -Line '     4 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"'
+    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
+    Add-MockKdLogLine -Line '     4 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
 }
 
 function Add-MockKdPanicHit {
@@ -134,9 +144,11 @@ function Add-MockKdPanicHit {
     # the panic call happens first: this block names the dead
     # process (the `du` strings: csrss.exe and its full path --
     # modeled, the real strings are unknown; the mock only proves
-    # the wiring) and the two ULONGs (r8=1, r9=0), then !thread
-    # (Owning Process wininit.exe) and a !process dump that is
-    # MISSING csrss.exe (it died -- that is why wininit panics).
+    # the wiring), then !thread (Owning Process wininit.exe) and
+    # a !process dump that is MISSING csrss.exe (it died -- that
+    # is why wininit panics). Round 25: no `Evaluate expression:`
+    # lines -- r8/r9 are not parameters, the command does not
+    # evaluate them.
     # Emitted once, only after the init script ran (so the
     # breakpoints were actually set).
     if ($script:mockPanicHitEmitted) { return }
@@ -158,8 +170,6 @@ function Add-MockKdPanicHit {
     Add-MockKdLogLine -Line '00007ff6`db1c36c0 48895c2410      mov     qword ptr [rsp+10h],rbx'
     Add-MockKdLogLine -Line 'csrss.exe'
     Add-MockKdLogLine -Line 'C:\Windows\System32\csrss.exe'
-    Add-MockKdLogLine -Line 'Evaluate expression: 1 = 0000000000000001'
-    Add-MockKdLogLine -Line 'Evaluate expression: 0 = 0000000000000000'
     Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 027c.0350  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
     Add-MockKdLogLine -Line 'Not impersonating'
     Add-MockKdLogLine -Line 'DeviceMap                 ffff8009b851a080'
@@ -235,16 +245,16 @@ function Add-MockKdShutdownHit {
 }
 
 function Add-MockKdProcessExit {
-    # Round 24: a fake process-exit sequence modeled on the real
-    # round 23 micpe-kd.log (09:52:48 UTC, kd connected ~2.5
-    # min). The PspExitProcess breakpoint command is only
-    # `.echo *** PROCESS EXIT ***; !process @rcx 0; g`, so each
-    # exit block is the marker plus the exiting process's PROCESS
-    # block (header, PROCESS, SessionId, DirBase, Image) -- no
-    # stack, no registers, no !thread/!peb. The sequence: csrss.exe
-    # exits first (the trigger), then wininit's death worker
-    # reaches NtShutdownSystem -- the shutdown block is the round
-    # 23 shape (first `k` unresolved, then `.reload /user`, then
+    # Round 24: a fake process-exit sequence. The PspExitProcess
+    # breakpoint command is only
+    # `.echo *** PROCESS EXIT ***; !process @rdx 0; g` (round 25:
+    # rdx is the EPROCESS), so each exit block is the marker plus
+    # the exiting process's single PROCESS block (PROCESS,
+    # SessionId, DirBase, Image) -- no dump header, no stack, no
+    # registers, no !thread/!peb. The sequence: csrss.exe exits
+    # first (the trigger), then wininit's death worker reaches
+    # NtShutdownSystem -- the shutdown block is the round 23
+    # shape (first `k` unresolved, then `.reload /user`, then
     # the second `k` resolving
     # wininit!InitiatePanicSystemShutdown+0x245, !thread naming
     # wininit.exe) -- and wininit.exe itself exits only AFTER the
@@ -254,7 +264,6 @@ function Add-MockKdProcessExit {
     if ($script:mockProcessExitEmitted) { return }
     $script:mockProcessExitEmitted = $true
     Add-MockKdLogLine -Line '*** PROCESS EXIT ***'
-    Add-MockKdLogLine -Line '**** NT ACTIVE PROCESS DUMP ****'
     Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
@@ -308,7 +317,6 @@ function Add-MockKdProcessExit {
     Add-MockKdLogLine -Line '    Image: wininit.exe'
     Add-MockKdLogLine -Line 'Shutdown occurred at (Sat Nov 29 09:52:48.412 2026 (UTC + 0:00))...unloading all symbol tables.'
     Add-MockKdLogLine -Line '*** PROCESS EXIT ***'
-    Add-MockKdLogLine -Line '**** NT ACTIVE PROCESS DUMP ****'
     Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'

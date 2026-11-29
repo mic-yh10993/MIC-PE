@@ -1945,7 +1945,11 @@ function Write-CleanKdInitScript {
     # Start Address 0x00007ff6db1be4d0), and the user-mode return
     # address 0x00007ff6`db1c3905 sits +0x245 inside
     # wininit!InitiatePanicSystemShutdown (entry RVA 0x436c0,
-    # `int (PUNICODE_STRING, PUNICODE_STRING, ULONG, ULONG)`).
+    # takes exactly TWO arguments, both PUNICODE_STRING -- round
+    # 25 mechanism note: the r22 `(PUNICODE_STRING,
+    # PUNICODE_STRING, ULONG, ULONG)` reading was wrong; the
+    # disassembly shows r8/r9 are only ever written inside the
+    # function, never read as inputs).
     # So the guest shuts down because wininit believes a critical
     # system process died -- the panic path, NOT a Win32 shutdown
     # request (ExitWindowsEx / InitiateSystemShutdownEx route
@@ -1954,10 +1958,9 @@ function Write-CleanKdInitScript {
     # NtShutdownSystem and dumps the stack (which frame called
     # it), the registers, the two UNICODE_STRING arguments (the
     # dead process name / message -- `du poi(@rcx+8)`: rcx is a
-    # PUNICODE_STRING, the characters live at Buffer, offset 8)
-    # and the two ULONG arguments positionally with `?`, then the
-    # calling thread and the process list (which process is
-    # MISSING is itself evidence), then `g`. wininit.exe exports
+    # PUNICODE_STRING, the characters live at Buffer, offset 8),
+    # then the calling thread and the process list (which process
+    # is MISSING is itself evidence), then `g`. wininit.exe exports
     # nothing, so `bu` resolves this name ONLY from wininit.pdb
     # -- Invoke-CleanWininitSymbolPrestage warms the same local
     # cache with it; if that fetch fails the breakpoint stays
@@ -2013,9 +2016,17 @@ function Write-CleanKdInitScript {
     # PspExitProcess to RVA 0x69c594, cross-checked against the
     # live `bu` addresses of the other three, which the same
     # method reproduces exactly). Every process exit funnels
-    # through PspExitProcess(PEPROCESS); its first argument (rcx,
-    # intact at function entry) is the exiting process, so
-    # `!process @rcx 0` names the dead process deterministically.
+    # through PspExitProcess(flag, PEPROCESS) -- round 25
+    # mechanism note: the r24 reading had the arguments
+    # backwards. The disassembly (ntoskrnl.exe + ntkrnlmp.pdb,
+    # r25-diag/mechanism-note.md) shows rcx is only ever read by
+    # its low byte (a BOOLEAN terminate flag: TRUE takes the
+    # telemetry + debug-port flush branch) while rdx is saved to
+    # rbx and used as the EPROCESS throughout, so `!process @rdx
+    # 0` names the dead process deterministically. The TPI
+    # cross-check finds exactly one 2-argument procedure type
+    # with a `*_EPROCESS` second argument in the whole PDB:
+    # (T_ULONG, *_EPROCESS).
     # (2) The NtShutdownSystem command now reloads the user-mode
     # symbols (`.reload /user` -- Microsoft Learn: needed while
     # performing kernel debugging, user-mode symbols "will not be
@@ -2028,9 +2039,9 @@ function Write-CleanKdInitScript {
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
         'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
+        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
         'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
-        'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"'
+        'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
         'ld wininit'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
@@ -3451,7 +3462,6 @@ function ConvertFrom-CleanKdLog {
         PanicShutdownHit = $false
         PanicShutdownCaller = $null
         PanicShutdownStrings = @()
-        PanicShutdownUlongs = @()
         WininitLoaded = $false
         WininitBreakpointBound = $false
         ProcessExitHit = $false
@@ -3525,7 +3535,7 @@ function ConvertFrom-CleanKdLog {
     }
     # Round 24 (seed rerun 24): process-exit blocks. The
     # PspExitProcess breakpoint echoes `*** PROCESS EXIT ***`
-    # then `!process @rcx 0` prints the exiting process's PROCESS
+    # then `!process @rdx 0` prints the exiting process's PROCESS
     # block, whose `Image:` line names it. Collect every exit
     # image in log order; the dead process is the last exit BEFORE
     # the NTSHUTDOWNSYSTEM HIT -- exits after the shutdown break
@@ -3535,11 +3545,25 @@ function ConvertFrom-CleanKdLog {
     # scan window (20 lines) and the break on the next `***`
     # marker keep a shutdown dump's own `Image:` lines out of the
     # exit list -- those live inside a HIT block, behind a marker.
+    # Round 25: the scan takes ONLY the exit block's own `Image:`
+    # line. The old `!process @rcx 0` command (rcx is a BOOLEAN
+    # flag, not the EPROCESS) printed `TYPE mismatch ...` on a
+    # TRUE entry and a fallback full `!process 0 0` dump on a
+    # FALSE entry (rcx = 0) -- and the scan walked straight into
+    # that dump and took its first line, `Image: System`, as the
+    # dead process (round 24 verdict bug: System PID 4 was still
+    # alive). So the scan also stops at a `**** NT ACTIVE PROCESS
+    # DUMP ****` header (FOUR stars -- the 3-star marker regex
+    # does not match it) and at a `TYPE mismatch` line: a block
+    # with no `Image:` line of its own contributes nothing, and
+    # the dead process stays unknown instead of guessed.
     $exitPairs = [System.Collections.Generic.List[object]]::new()
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^\s*\*\*\* PROCESS EXIT \*\*\*\s*$') {
             for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 20; $j++) {
                 if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                if ($lines[$j] -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*\s*$') { break }
+                if ($lines[$j] -match 'TYPE mismatch for process object') { break }
                 $im = [regex]::Match($lines[$j], '^\s*Image:\s+(\S+)\s*$')
                 if ($im.Success) { $exitPairs.Add(@{ Index = $i; Image = $im.Groups[1].Value }); break }
             }
@@ -3583,24 +3607,26 @@ function ConvertFrom-CleanKdLog {
     # Round 22 (seed rerun 22): name the panic trigger. The
     # InitiatePanicSystemShutdown breakpoint runs `du poi(@rcx+8)`
     # / `du poi(@rdx+8)` (the two UNICODE_STRING arguments -- the
-    # dead process name / message), `? @r8` / `? @r9` (the two
-    # ULONGs, in that order -- the DECIMAL side is kept, since
-    # these are small reason codes, unlike the KeBugCheckEx args
-    # where the hex side is the value), then `!thread` (Owning
-    # Process) and `!process`. Scan only the block from the HIT marker to the
-    # `!process` dump header (or the next HIT marker): the `kd>
-    # bu ...` command echo contains the marker text inside its
-    # quotes but no such lines. String lines are single tokens
-    # with no whitespace: the `k` frames and `r` lines all have
-    # spaces or `=`, the `?` lines start with 'Evaluate
-    # expression:', and the break banner
+    # dead process name / message), then `!thread` (Owning
+    # Process) and `!process`. Round 25: the function takes ONLY
+    # those two arguments -- r8/r9 are scratch inside it, not
+    # ULONG reason codes (r25 mechanism note) -- so the command
+    # no longer evaluates them and the parser no longer collects
+    # `Evaluate expression:` lines here; there is no
+    # PanicShutdownUlongs field anymore. (The `k` frame's Args to
+    # Child are shadow-space residue, not the panic arguments --
+    # no parser rule reads them either.) Scan only the block from
+    # the HIT marker to the `!process` dump header (or the next
+    # HIT marker): the `kd> bu ...` command echo contains the
+    # marker text inside its quotes but no such lines. String
+    # lines are single tokens with no whitespace: the `k` frames
+    # and `r` lines all have spaces or `=`, and the break banner
     # (`wininit!InitiatePanicSystemShutdown:`) carries a `!` --
     # it is a function label, not a `du` string, and must not be
     # collected as the dead-process name. A `du` on an unreadable
     # pointer prints `????...` (skipped) or an error line with
     # spaces (skipped) -- the strings then stay empty, never
-    # guessed. At most two strings and two ULONGs are kept, in
-    # log order.
+    # guessed. At most two strings are kept, in log order.
     if ($result.PanicShutdownHit) {
         $panicIdx = -1
         for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -3608,7 +3634,6 @@ function ConvertFrom-CleanKdLog {
         }
         if ($panicIdx -ge 0) {
             $strings = [System.Collections.Generic.List[string]]::new()
-            $ulongs = [System.Collections.Generic.List[string]]::new()
             $pastThread = $false
             for ($i = $panicIdx + 1; $i -lt $lines.Count -and ($i - $panicIdx) -le 80; $i++) {
                 $t = $lines[$i]
@@ -3621,15 +3646,12 @@ function ConvertFrom-CleanKdLog {
                         $strings.Add($s)
                     }
                 }
-                $e = [regex]::Match($t, 'Evaluate expression:\s*(-?\d+)\s*=\s*[0-9a-fA-F`]+')
-                if ($e.Success -and $ulongs.Count -lt 2) { $ulongs.Add($e.Groups[1].Value) }
                 if ($null -eq $result.PanicShutdownCaller) {
                     $m = [regex]::Match($t, 'Owning Process\s+\S+\s+Image:\s+(\S+)')
                     if ($m.Success) { $result.PanicShutdownCaller = $m.Groups[1].Value }
                 }
             }
             $result.PanicShutdownStrings = $strings.ToArray()
-            $result.PanicShutdownUlongs = $ulongs.ToArray()
         }
     }
     $result.BrokeIn = ($markerIdx -ge 0)

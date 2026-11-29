@@ -3725,7 +3725,7 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         $lines[3] | Should -Match '\bk\b; r; g"$'
         # Round 24: the process-exit breakpoint sits between the
         # kernel breakpoints and the wininit load trap.
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         # Round 22: the panic breakpoint catches the trigger one
         # level up -- wininit's death worker calling
@@ -3733,12 +3733,15 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # frame called it), the registers, the two UNICODE_STRING
         # arguments (the dead process name / message, via `du
         # poi(@rcx+8)` -- rcx is a PUNICODE_STRING, not the
-        # characters) and the two ULONG arguments, then the
-        # calling thread and the process list, then resumes.
+        # characters), then the calling thread and the process
+        # list, then resumes. Round 25: the function takes ONLY
+        # those two arguments (r25 mechanism note: r8/r9 are
+        # scratch inside it, not ULONG reason codes), so the
+        # command no longer evaluates them.
         $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
         $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
         $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
-        $lines[6] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\); !thread; !process 0 0; g"$'
         $lines[7] | Should -Be 'ld wininit'
         $lines[8] | Should -Be 'bl'
         $lines[9] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
@@ -4863,20 +4866,22 @@ Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         # Round 22: the panic breakpoint catches the trigger one
         # level up. rcx/rdx are PUNICODE_STRINGs (pointers to the
         # struct), so the strings come from `du poi(@rcx+8)` /
         # `du poi(@rdx+8)` -- the Buffer field at offset 8 -- the
         # same shape the KeBugCheckEx breakpoint uses for its
-        # UNICODE_STRING args. r8/r9 are the two ULONGs, printed
-        # positionally with `?`. No `.if`: a command that fails to
-        # parse would swallow `g` and freeze the guest mid-shutdown.
+        # UNICODE_STRING args. Round 25: r8/r9 are NOT parameters
+        # (the function takes only the two strings; r8/r9 are
+        # scratch inside it), so the command no longer evaluates
+        # them. No `.if`: a command that fails to parse would
+        # swallow `g` and freeze the guest mid-shutdown.
         $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
         $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
         $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
-        $lines[6] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\); !thread; !process 0 0; g"$'
         $lines[6] | Should -Not -Match '\.if'
         $lines[7] | Should -Be 'ld wininit'
         $lines[8] | Should -Be 'bl'
@@ -4892,9 +4897,6 @@ Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all
         $parsed.PanicShutdownStrings[0] | Should -Be 'csrss.exe'
         $parsed.PanicShutdownStrings[1] | Should -Be 'C:\Windows\System32\csrss.exe'
         $parsed.PanicShutdownCaller | Should -Be 'wininit.exe'
-        $parsed.PanicShutdownUlongs.Count | Should -Be 2
-        $parsed.PanicShutdownUlongs[0] | Should -Be '1'
-        $parsed.PanicShutdownUlongs[1] | Should -Be '0'
         # The shutdown itself is still captured, with the same
         # caller -- the panic block precedes it in the log.
         $parsed.ShutdownRequested | Should -BeTrue
@@ -4932,7 +4934,6 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
         $parsed.PanicShutdownHit | Should -BeFalse
         $parsed.PanicShutdownStrings.Count | Should -Be 0
-        $parsed.PanicShutdownUlongs.Count | Should -Be 0
         $parsed.PanicShutdownCaller | Should -BeNullOrEmpty
         $parsed.ShutdownRequested | Should -BeTrue
         $parsed.ShutdownCallerProcess | Should -Be 'winlogon.exe'
@@ -4943,13 +4944,11 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         $parsed.PanicShutdownHit | Should -BeTrue
         $parsed.PanicShutdownStrings.Count | Should -Be 0
         $parsed.PanicShutdownCaller | Should -Be 'wininit.exe'
-        $parsed.PanicShutdownUlongs.Count | Should -Be 2
-        $parsed.PanicShutdownUlongs[0] | Should -Be '1'
     }
 
     It 'does not false-positive the panic marker on the bu command echo (round 22)' {
         $log = @'
-kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"
 kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
 '@
         $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
@@ -5274,7 +5273,7 @@ Shutdown occurred at (Sun Nov 29 07:03:17.416 2026 (UTC + 0:00))...unloading all
         # Round 24: the process-exit breakpoint sits between the
         # kernel breakpoints and the wininit load trap (see the
         # round 24 block for the mechanism).
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
         # Round 23: the load trap arms BEFORE the deferred
         # breakpoint is registered, so a wininit.exe load that
         # lands between the two lines still trips it. The -c
@@ -5291,7 +5290,7 @@ Shutdown occurred at (Sun Nov 29 07:03:17.416 2026 (UTC + 0:00))...unloading all
         $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
         $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
         $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
-        $lines[6] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\); !thread; !process 0 0; g"$'
         $lines[6] | Should -Not -Match '\.if'
         # Round 23: the already-loaded branch -- if wininit.exe
         # is already in the debugger's module list when the init
@@ -5338,7 +5337,7 @@ Shutdown occurred at (Sun Nov 29 07:03:17.416 2026 (UTC + 0:00))...unloading all
         # counts, same anchored shape as the HIT markers.
         $log = @'
 kd> sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit
-kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"
 '@
         $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
         $parsed.WininitLoaded | Should -BeFalse
@@ -5351,7 +5350,7 @@ kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT **
         # not set the bound flag: `u` is not an address.
         $log = @'
 *** KD-INIT START ***
-     3 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+     3 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"
 *** KD-INIT BU ISSUED ***
 '@
         $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
@@ -5507,14 +5506,16 @@ Describe 'Round 42 seed (rerun 24) KD process-exit breakpoint' {
         # Synthetic kdnet transcript modeled on the REAL round 23
         # micpe-kd.log (main-dialogue-verified): csrss.exe exits
         # first (the PspExitProcess breakpoint fires, `!process
-        # @rcx 0` names it), then wininit's death worker reaches
-        # NtShutdownSystem; the shutdown command reloads user
-        # symbols (`.reload /user`) and the second `k` resolves
-        # the user-mode frames to wininit!InitiatePanicSystemShutdown
-        # +0x245. wininit.exe itself exits only AFTER the shutdown
-        # break -- that trailing exit must NOT become the dead
-        # process. The parser must read the exit order, the dead
-        # process and the resolved caller off this log.
+        # @rdx 0` names it -- round 25: rdx is the EPROCESS, rcx
+        # is only a BOOLEAN flag), then wininit's death worker
+        # reaches NtShutdownSystem; the shutdown command reloads
+        # user symbols (`.reload /user`) and the second `k`
+        # resolves the user-mode frames to
+        # wininit!InitiatePanicSystemShutdown+0x245. wininit.exe
+        # itself exits only AFTER the shutdown break -- that
+        # trailing exit must NOT become the dead process. The
+        # parser must read the exit order, the dead process and
+        # the resolved caller off this log.
         $script:r24KdLogExitBeforeShutdown = @'
 Connected to Windows 10 22621 x64 target at (Sun Nov 29 09:50:23.244 2026 (UTC + 0:00)), ptr64 TRUE
 Kernel Debugger connection established.
@@ -5522,8 +5523,8 @@ Kernel Debugger connection established.
      0 e Disable Clear  fffff801`26628f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
      1 e Disable Clear  fffff801`267f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"
      2 e Disable Clear  fffff801`266f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
-     3 e Disable Clear  fffff801`26c9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"
-     4 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+     3 e Disable Clear  fffff801`26c9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"
+     4 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"
 *** KD-INIT BU ISSUED ***
 KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
 We are running at normal mode.
@@ -5651,18 +5652,20 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         # breakpoint, the same mechanism as the three working ones
         # (ntkrnlmp.pdb resolves PspExitProcess to RVA 0x69c594,
         # cross-checked against the live bu addresses of the other
-        # three). Its first argument (rcx) is the exiting
-        # process's EPROCESS, so `!process @rcx 0` names the dead
-        # process deterministically. `sxe epr` is deliberately NOT
-        # used: Microsoft Learn says the process-exit event applies
-        # only to user-mode debugging and does not occur in kernel
-        # mode.
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rcx 0; g"'
+        # three). Round 25: its SECOND argument (rdx) is the
+        # exiting process's EPROCESS -- the first (rcx) is only a
+        # BOOLEAN flag, read by the low byte (r25 mechanism note:
+        # disassembly + TPI) -- so `!process @rdx 0` names the
+        # dead process deterministically. `sxe epr` is deliberately
+        # NOT used: Microsoft Learn says the process-exit event
+        # applies only to user-mode debugging and does not occur
+        # in kernel mode.
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
         $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
         $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
-        $lines[6] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[6] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\); !thread; !process 0 0; g"$'
         $lines[7] | Should -Be 'ld wininit'
         $lines[8] | Should -Be 'bl'
         $lines[9] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
@@ -5700,6 +5703,82 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         $parsed.PanicCallerResolved | Should -BeTrue
     }
 
+    It 'never takes the fallback dump first line as the dead process (round 25)' {
+        # Regression for the round 24 verdict bug: the old
+        # `!process @rcx 0` command printed TYPE mismatch on a
+        # TRUE entry and a full `!process 0 0` dump on a FALSE
+        # entry (rcx = 0), and the parser took the dump's first
+        # `Image: System` line as the dead process -- while
+        # System (PID 4) was still alive in the shutdown process
+        # table. Shape modeled on the REAL round 24 micpe-kd.log
+        # (lines 82-157, condensed): marker, TYPE mismatch,
+        # marker, fallback dump headed by System, twice, then a
+        # final marker + TYPE mismatch right before the shutdown
+        # hit. No exit block of its own ever appears, so the
+        # dead process stays unknown -- the shutdown itself is
+        # still captured.
+        $log = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 11:45:06.244 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+*** KD-INIT BU ISSUED ***
+refs.sys loaded.
+refs.sys loaded.
+*** PROCESS EXIT ***
+TYPE mismatch for process object at fffff7ef4000b501
+*** PROCESS EXIT ***
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff83072e6f3040
+    SessionId: none  Cid: 0004    Peb: 00000000  ParentCid: 0000
+    DirBase: 00242000  ObjectTable: ffffc8808c604cc0  HandleCount: 1743.
+    Image: System
+
+PROCESS ffff83072e797080
+    SessionId: none  Cid: 0070    Peb: 00000000  ParentCid: 0004
+    DirBase: 044bb000  ObjectTable: ffffc8808c60b600  HandleCount:   0.
+    Image: Registry
+
+PROCESS ffff830731cc7080
+    SessionId: 1  Cid: 0270    Peb: d755459000  ParentCid: 01a0
+    DirBase: 110ffa000  ObjectTable: ffffc880916fec80  HandleCount:  38.
+    Image: smss.exe
+*** PROCESS EXIT ***
+TYPE mismatch for process object at fffff7ef4000b501
+*** PROCESS EXIT ***
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff83072e6f3040
+    SessionId: none  Cid: 0004    Peb: 00000000  ParentCid: 0000
+    DirBase: 00242000  ObjectTable: ffffc8808c604cc0  HandleCount: 1831.
+    Image: System
+
+PROCESS ffff830731a23080
+    SessionId: none  Cid: 01a0    Peb: 473d8a000  ParentCid: 0004
+    DirBase: 109233000  ObjectTable: ffffc88090bb8d00  HandleCount:  56.
+    Image: smss.exe
+*** PROCESS EXIT ***
+TYPE mismatch for process object at fffff7ef4000b501
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd90d`f002f9d8 fffff802`4283dce5     nt!NtShutdownSystem
+01 ffffd90d`f002f9e0 00007ffe`b3552654     nt!KiSystemServiceCopyEnd+0x25
+02 00000045`2da7f698 00007ff7`089a3905     0x00007ffe`b3552654
+03 00000045`2da7f6a0 00000000`00000000     0x00007ff7`089a3905
+THREAD ffff830731d8f080  Cid 0278.034c  Teb: 000000452d494000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Owning Process            ffff830731cca080       Image:         wininit.exe
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff830731cca080
+    Image: wininit.exe
+Shutdown occurred at (Sun Nov 29 11:45:06.412 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
+        $parsed.ProcessExitHit | Should -BeFalse
+        $parsed.ProcessExitImages.Count | Should -Be 0
+        $parsed.DeadProcess | Should -BeNullOrEmpty
+        $parsed.ProcessExitImages | Should -Not -Contain 'System'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+    }
+
     It 'takes the last exit overall when there is no shutdown hit (round 24)' {
         $parsed = ConvertFrom-CleanKdLog -Content $script:r24KdLogExitsOnly -Transport 'kdnet'
         $parsed.ProcessExitHit | Should -BeTrue
@@ -5719,7 +5798,7 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         # neither is a resolved stack frame.
         $log = @'
 *** KD-INIT START ***
-     4 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+     4 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"
 *** KD-INIT BU ISSUED ***
 *** PANICSYSTEMSHUTDOWN HIT ***
 wininit!InitiatePanicSystemShutdown:
