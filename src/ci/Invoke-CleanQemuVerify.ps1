@@ -2395,6 +2395,170 @@ function Save-CleanKdConsoleOutput {
     }
 }
 
+function New-CleanKdProcessStartInfo {
+    # Round 19: one place that builds the kd.exe ProcessStartInfo.
+    # stdin is redirected -- the only channel the break-in can use
+    # to send `.break` after the connect appears (r18: stdin was
+    # never redirected, so there was no way to force a break-in at
+    # all). stdout/stderr were already redirected for the console
+    # drain. Extracted as a pure function so a test can assert the
+    # redirection without launching a debugger.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $DebuggerPath,
+
+        [Parameter(Mandatory = $true)]
+        [string[]] $ArgumentList
+    )
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $DebuggerPath
+    foreach ($a in $ArgumentList) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    return $psi
+}
+
+function Invoke-CleanKdBreakIn {
+    # Round 19: the KD break-in. The -c $$><kd-init.txt> token only
+    # runs at the initial breakpoint, which kdnet misses: the target
+    # is already running when the connect completes (r18: the kernel
+    # had been up 12.559 s when kd connected, and micpe-kd.log shows
+    # no KD-INIT marker at all), so the breakpoints never get set.
+    # This helper spends a fixed budget -- one of the boot-wait
+    # sleeps it replaces -- polling micpe-kd.log for the connect,
+    # then writes `.break` to kd's stdin to force a break-in and let
+    # the -c script run. If the script still has not run after
+    # -InitTimeoutSec, it replays the init lines directly through
+    # stdin (a bu/g typed at the prompt behaves the same as one run
+    # from the -c script). It always spends the full budget: the
+    # caller replaced a Start-Sleep with this call, and the
+    # screenshot schedule must not shift. It never throws: a KD
+    # failure is a diagnostic, not the run's verdict. The caller
+    # keeps one $State hashtable across the four boot waits, so the
+    # .break is sent exactly once per run and the replay deadline
+    # (measured from BreakSentAt) survives across calls.
+    [CmdletBinding()]
+    param(
+        [System.Diagnostics.Process] $Process,
+
+        [Parameter(Mandatory = $true)]
+        [string] $KdLogPath,
+
+        [string] $InitScriptPath,
+
+        [hashtable] $State,
+
+        [int] $BudgetSec = 300,
+
+        [int] $PollIntervalSec = 2,
+
+        [int] $InitTimeoutSec = 60
+    )
+    if ($null -eq $State) { $State = @{} }
+    if (-not $State.ContainsKey('Connected')) { $State['Connected'] = $false }
+    if (-not $State.ContainsKey('BreakSent')) { $State['BreakSent'] = $false }
+    if (-not $State.ContainsKey('BreakSentAt')) { $State['BreakSentAt'] = $null }
+    if (-not $State.ContainsKey('Replayed')) { $State['Replayed'] = $false }
+    if (-not $State.ContainsKey('Done')) { $State['Done'] = $false }
+    if (-not $State.ContainsKey('InitScriptRan')) { $State['InitScriptRan'] = $false }
+    if (-not $State.ContainsKey('BuIssued')) { $State['BuIssued'] = $false }
+    if (-not $State.ContainsKey('Reason')) { $State['Reason'] = '' }
+    $deadline = [System.DateTime]::UtcNow.AddSeconds($BudgetSec)
+    if ($null -eq $Process) {
+        # Control pass: no debugger to talk to, just spend the budget.
+        $left = ($deadline - [System.DateTime]::UtcNow).TotalSeconds
+        if ($left -gt 0) { Start-Sleep -Seconds $left }
+        $State['Reason'] = 'no KD session (control pass)'
+        return $State
+    }
+    while ([System.DateTime]::UtcNow -lt $deadline) {
+        $content = ''
+        try { $content = Get-Content -LiteralPath $KdLogPath -Raw -ErrorAction Stop } catch {}
+        $connected = ($content -match 'Connected to Windows')
+        if ($connected -and -not $State['Connected']) {
+            $State['Connected'] = $true
+            Write-Host 'KD break-in: connected to target'
+        }
+        # Anchored marker matches, same shapes as the log parser:
+        # the `kd> .echo ...` command echo must not count as the
+        # marker -- only the .echo output line does.
+        $ran = ($content -match '(?m)^\s*\*\*\* KD-INIT START \*\*\*\s*$')
+        $bu = ($content -match '(?m)^\s*\*\*\* KD-INIT BU ISSUED \*\*\*\s*$')
+        if ($ran) { $State['InitScriptRan'] = $true }
+        if ($bu) { $State['BuIssued'] = $true }
+        if ($ran -and $bu) {
+            $State['Done'] = $true
+            $State['Reason'] = 'init script ran; breakpoints set'
+            Write-Host 'KD break-in: init script ran, breakpoints set'
+            $left = ($deadline - [System.DateTime]::UtcNow).TotalSeconds
+            if ($left -gt 0) { Start-Sleep -Seconds $left }
+            return $State
+        }
+        if ($connected -and -not $State['BreakSent'] -and -not $ran) {
+            # The script has not run yet: force a break-in so the
+            # -c script gets its chance. When $ran is already true
+            # the script is running (lucky timing: the initial
+            # breakpoint happened after the connect) -- sending
+            # .break then would stop the target for no reason.
+            try {
+                $Process.StandardInput.WriteLine('.break')
+                $Process.StandardInput.Flush()
+                $State['BreakSent'] = $true
+                $State['BreakSentAt'] = [System.DateTime]::UtcNow
+                Write-Host 'KD break-in: .break sent'
+            }
+            catch {
+                Write-Host "!!! KD break-in: cannot write .break to kd stdin: $($_.Exception.Message)"
+                $State['Reason'] = 'stdin write failed'
+            }
+        }
+        if ($State['BreakSent'] -and -not $State['Replayed'] -and $State['BreakSentAt'] -and
+            (([System.DateTime]::UtcNow - $State['BreakSentAt']).TotalSeconds -ge $InitTimeoutSec)) {
+            # The forced break did not run the -c script (the token
+            # only fires at the true initial breakpoint). Replay the
+            # init lines directly at the prompt instead of giving up.
+            try {
+                $initLines = Get-Content -LiteralPath $InitScriptPath -ErrorAction Stop
+                foreach ($line in $initLines) {
+                    $Process.StandardInput.WriteLine($line)
+                }
+                $Process.StandardInput.Flush()
+                $State['Replayed'] = $true
+                Write-Host 'KD break-in: init script replayed via stdin'
+            }
+            catch {
+                Write-Host "!!! KD break-in: cannot replay init script: $($_.Exception.Message)"
+                $State['Reason'] = 'init replay failed'
+            }
+        }
+        $left = ($deadline - [System.DateTime]::UtcNow).TotalSeconds
+        if ($left -le 0) { break }
+        Start-Sleep -Seconds ([Math]::Min($PollIntervalSec, $left))
+    }
+    if (-not $State['Done']) {
+        if ($State['BreakSent'] -and -not $State['Replayed']) {
+            # Last resort: the target may be sitting stopped at the
+            # break prompt with the script still unread -- resume it
+            # so the guest keeps running.
+            try {
+                $Process.StandardInput.WriteLine('g')
+                $Process.StandardInput.Flush()
+                Write-Host 'KD break-in: resumed target with g'
+            }
+            catch {}
+        }
+        if ($State['Reason'] -eq '') {
+            $State['Reason'] = 'init script markers not seen within budget'
+        }
+        Write-Host ('KD break-in: FAILED ({0}); breakpoints not confirmed' -f $State['Reason'])
+    }
+    return $State
+}
+
 function Start-CleanKdSession {
     # Round 26: start cdb.exe as a background process attached to
     # the guest's KD serial port (QEMU -serial tcp:127.0.0.1:$KdPort,
@@ -2541,13 +2705,9 @@ function Start-CleanKdSession {
     Write-CleanKdInitScript -InitScriptPath $InitScriptPath
     $argv = Get-CleanKdArgList -KdPort $KdPort -WorkDir $WorkDir -KdLogPath $KdLogPath -InitScriptPath $InitScriptPath -Variant $Variant -Transport $Transport -KdNetKey $KdNetKey
     Write-Host ('live KD session argv: {0} {1}' -f $debugger, ($argv -join ' '))
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $debugger
-    foreach ($a in $argv) { $psi.ArgumentList.Add($a) }
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
+    # Round 19: stdin is redirected by New-CleanKdProcessStartInfo
+    # so the break-in can send `.break` after the connect appears.
+    $psi = New-CleanKdProcessStartInfo -DebuggerPath $debugger -ArgumentList $argv
     $proc = [System.Diagnostics.Process]::new()
     $proc.StartInfo = $psi
     try {
@@ -3825,7 +3985,13 @@ try {
     }
 
     # Boot progress -> LogonUI.
-    Start-Sleep -Seconds $BootWaitSec
+    # Round 19: the KD break-in rides the boot-wait sleeps: each
+    # Start-Sleep became a break-in call that spends exactly the
+    # same budget, so the screenshot schedule is unchanged. One
+    # state hashtable is kept across the four waits, so `.break`
+    # is sent exactly once per run.
+    $script:kdBreakInState = @{}
+    $null = Invoke-CleanKdBreakIn -Process $script:kdProc -KdLogPath $kdLog -InitScriptPath $kdInit -State $script:kdBreakInState -BudgetSec $BootWaitSec
     # Round 32: if QEMU died during the boot wait, say so now with
     # its exit code instead of hammering a dead monitor with seven
     # refused screenshots (round 31: QEMU died ~100 s in, the monitor
@@ -3836,16 +4002,16 @@ try {
     }
     $shotIndex++
     if (Save-CleanScreenshot -Port $MonitorPort -ScreenshotDir $shotDir -ShotIndex $shotIndex -Label 'boot') { $shotsTaken++ }
-    Start-Sleep -Seconds $BootGapSec
+    $null = Invoke-CleanKdBreakIn -Process $script:kdProc -KdLogPath $kdLog -InitScriptPath $kdInit -State $script:kdBreakInState -BudgetSec $BootGapSec
     $shotIndex++
     if (Save-CleanScreenshot -Port $MonitorPort -ScreenshotDir $shotDir -ShotIndex $shotIndex -Label 'boot/LogonUI') { $shotsTaken++ }
-    Start-Sleep -Seconds $BootGapSec
+    $null = Invoke-CleanKdBreakIn -Process $script:kdProc -KdLogPath $kdLog -InitScriptPath $kdInit -State $script:kdBreakInState -BudgetSec $BootGapSec
     $shotIndex++
     if (Save-CleanScreenshot -Port $MonitorPort -ScreenshotDir $shotDir -ShotIndex $shotIndex -Label 'LogonUI expected') { $shotsTaken++ }
 
     # Log in as MICPE (blank password, single user tile).
     $null = Send-CleanKey -Port $MonitorPort -Key 'ret' -Label 'Enter at LogonUI (log in as MICPE)'
-    Start-Sleep -Seconds $LoginWaitSec
+    $null = Invoke-CleanKdBreakIn -Process $script:kdProc -KdLogPath $kdLog -InitScriptPath $kdInit -State $script:kdBreakInState -BudgetSec $LoginWaitSec
     $shotIndex++
     if (Save-CleanScreenshot -Port $MonitorPort -ScreenshotDir $shotDir -ShotIndex $shotIndex -Label 'desktop after login') { $shotsTaken++ }
     Start-Sleep -Seconds 30

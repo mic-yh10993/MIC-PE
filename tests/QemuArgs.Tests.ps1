@@ -2089,7 +2089,11 @@ rax=0000000000000000 rcx=000000000000005a
     It 'starts the KD session after the monitor is up and kills it before the capture parses its log' {
         $verify = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\ci\Invoke-CleanQemuVerify.ps1') -Raw
         $verify.IndexOf("'QEMU monitor is up; booting'") | Should -BeLessThan $verify.IndexOf('Start-CleanKdSession -KdPort')
-        $verify.IndexOf('Start-CleanKdSession -KdPort') | Should -BeLessThan $verify.IndexOf('Start-Sleep -Seconds $BootWaitSec')
+        $verify.IndexOf('Start-CleanKdSession -KdPort') | Should -BeLessThan $verify.IndexOf('Invoke-CleanKdBreakIn -Process')
+        # Round 19: the BootWaitSec sleep became a break-in budget,
+        # so the KD session starts before the break-in, and the
+        # break-in sits before the first screenshot.
+        $verify.IndexOf('Invoke-CleanKdBreakIn -Process') | Should -BeLessThan $verify.IndexOf("Label 'boot'")
         # The kill sits in the finally block, after QEMU exits and
         # before the capture call (so the -logo file is flushed when
         # it is parsed).
@@ -3766,5 +3770,204 @@ Describe 'Round 41 black-screen re-capture' {
         $script:r41Verify | Should -Match 're-capture after black screen'
         $script:r41Verify | Should -Match 'last shot is a black screen; waiting 30 s'
         $script:r41Verify | Should -Match 'Test-CleanScreenshot -Path \$lastShotPath'
+    }
+}
+
+Describe 'Round 42 seed (rerun 19) KD break-in delivery' {
+    BeforeAll {
+        # Same dot-source pattern as the round 36/41 blocks: the clean
+        # verifier launches QEMU on load, so dot-source it with
+        # -ParseOnly and hand it real temp files for the mandatory paths.
+        $script:r19Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r19-$(Get-Random)"
+        $script:r19Share = Join-Path $script:r19Dir 'share'
+        New-Item -ItemType Directory -Path $script:r19Share -Force | Out-Null
+        $script:r19Iso = Join-Path $script:r19Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r19Iso -Force | Out-Null
+        $script:r19Work = Join-Path $script:r19Dir 'work'
+        New-Item -ItemType Directory -Path $script:r19Work -Force | Out-Null
+        $script:r19Code = Join-Path $script:r19Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r19Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r19Iso -OvmfPath $script:r19Code -WorkDir $script:r19Work
+        $script:r19Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r19MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r19Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R19MockKd {
+            # Launches MockKd.ps1 (the fake kd.exe) with the same argv
+            # Start-CleanKdSession builds, stdin redirected so the
+            # break-in can write `.break` to it. Returns the Process.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r19Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r19MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R19MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r19MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r19Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'delivers .break after connect and the init script runs (markers appear)' {
+        $init = Join-Path $script:r19Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r19Work 'micpe-kd.log'
+        $proc = Start-R19MockKd -KdLogPath $log -InitPath $init
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 12 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.Connected | Should -BeTrue
+            $result.BreakSent | Should -BeTrue
+            $result.InitScriptRan | Should -BeTrue
+            $result.BuIssued | Should -BeTrue
+            $result.Done | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT START \*\*\*\s*$'
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT BU ISSUED \*\*\*\s*$'
+            # .break was sent exactly once (no duplicate break-ins).
+            @([regex]::Matches($content, 'kd> \.break')).Count | Should -Be 1
+        }
+        finally { Stop-R19MockKd -Proc $proc }
+    }
+
+    It 'reproduces round 18 without the break-in: markers never appear' {
+        # Characterization of the r18 failure mode: the mock never
+        # breaks in on its own, so without a `.break` the -c script
+        # never runs -- exactly what the r18 micpe-kd.log shows.
+        $init = Join-Path $script:r19Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r19Work 'micpe-kd-r18.log'
+        $proc = Start-R19MockKd -KdLogPath $log -InitPath $init
+        try {
+            Start-Sleep -Seconds 4
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Match 'Connected to Windows'
+            $content | Should -Not -Match '(?m)^\s*\*\*\* KD-INIT START \*\*\*\s*$'
+        }
+        finally { Stop-R19MockKd -Proc $proc }
+    }
+
+    It 'skips the break when the script already ran at connect' {
+        $init = Join-Path $script:r19Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r19Work 'micpe-kd-lucky.log'
+        $proc = Start-R19MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-breakatconnect')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $result.BuIssued | Should -BeTrue
+            # No forced break: the target was already running with
+            # the breakpoints set; stopping it for no reason would
+            # freeze the guest at a break prompt.
+            $result.BreakSent | Should -BeFalse
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Not -Match 'kd> \.break'
+        }
+        finally { Stop-R19MockKd -Proc $proc }
+    }
+
+    It 'returns Connected=false when the log never shows a connection' {
+        $init = Join-Path $script:r19Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r19Work 'micpe-kd-noconnect.log'
+        $proc = Start-R19MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-noconnect')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 6 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.Connected | Should -BeFalse
+            $result.BreakSent | Should -BeFalse
+            $result.Done | Should -BeFalse
+        }
+        finally { Stop-R19MockKd -Proc $proc }
+    }
+
+    It 'replays the init script via stdin when -c never fires' {
+        # Pessimistic -c semantics: the forced break happens but the
+        # -c token only fires at the true initial breakpoint, so the
+        # script still has not run -- the break-in must then send
+        # the init lines directly instead of giving up.
+        $init = Join-Path $script:r19Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r19Work 'micpe-kd-noc.log'
+        $proc = Start-R19MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-noc-on-break')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 16 -PollIntervalSec 1 -InitTimeoutSec 5
+            $result.Connected | Should -BeTrue
+            $result.BreakSent | Should -BeTrue
+            $result.Replayed | Should -BeTrue
+            $result.InitScriptRan | Should -BeTrue
+            $result.BuIssued | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT START \*\*\*\s*$'
+            $content | Should -Match '(?m)^\s*\*\*\* KD-INIT BU ISSUED \*\*\*\s*$'
+            # The replayed bu lines arrive as typed commands.
+            $content | Should -Match 'kd> bu nt!KeBugCheckEx'
+        }
+        finally { Stop-R19MockKd -Proc $proc }
+    }
+
+    It 'redirects the debugger stdin (the break-in channel)' {
+        $psi = New-CleanKdProcessStartInfo -DebuggerPath 'C:\fake\kd.exe' -ArgumentList @('-k', 'net:port=50002,key=1.2.3.4')
+        $psi.RedirectStandardInput | Should -BeTrue
+        $psi.RedirectStandardOutput | Should -BeTrue
+        $psi.RedirectStandardError | Should -BeTrue
+        $psi.UseShellExecute | Should -BeFalse
+        $psi.CreateNoWindow | Should -BeTrue
+        $psi.FileName | Should -Be 'C:\fake\kd.exe'
+        $psi.ArgumentList.Count | Should -Be 2
+    }
+
+    It 'wires the break-in into the boot-wait sleeps (screenshot schedule unchanged)' {
+        # Each boot-wait sleep is now a break-in budget: the function
+        # spends exactly that long (polling the KD log and sending
+        # .break when the connect appears), so shot-01 still lands
+        # BootWaitSec after the KD session starts.
+        $script:r19Verify | Should -Match 'Invoke-CleanKdBreakIn -Process \$script:kdProc -KdLogPath \$kdLog -InitScriptPath \$kdInit -State \$script:kdBreakInState -BudgetSec \$BootWaitSec'
+        $script:r19Verify | Should -Match 'Invoke-CleanKdBreakIn -Process \$script:kdProc -KdLogPath \$kdLog -InitScriptPath \$kdInit -State \$script:kdBreakInState -BudgetSec \$BootGapSec'
+        $script:r19Verify | Should -Match 'Invoke-CleanKdBreakIn -Process \$script:kdProc -KdLogPath \$kdLog -InitScriptPath \$kdInit -State \$script:kdBreakInState -BudgetSec \$LoginWaitSec'
+        @([regex]::Matches($script:r19Verify, 'Invoke-CleanKdBreakIn -Process \$script:kdProc')).Count | Should -Be 4
+        # The break-in sits between the KD session start and the
+        # first screenshot.
+        $script:r19Verify.IndexOf('Start-CleanKdSession -KdPort') | Should -BeLessThan $script:r19Verify.IndexOf('Invoke-CleanKdBreakIn -Process')
+        $script:r19Verify.IndexOf('Invoke-CleanKdBreakIn -Process') | Should -BeLessThan $script:r19Verify.IndexOf("Label 'boot'")
     }
 }
