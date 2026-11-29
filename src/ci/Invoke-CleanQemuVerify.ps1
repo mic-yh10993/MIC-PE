@@ -1875,10 +1875,14 @@ function Write-CleanKdInitScript {
     # script began executing; BU ISSUED means the `bu` line ran (and
     # `bl` right after it shows whether the breakpoint resolved to
     # an address or stayed deferred); G ISSUED prints on the NEXT
-    # break-in after `g` resumes the target, so its absence with BU
-    # ISSUED present means `g` never got through. The markers are
-    # plain .echo lines, so ConvertFrom-CleanKdLog can read them
-    # without parsing debugger output.
+    # break-in after `g` resumes the target. Round 20 disproved the
+    # old reading that its absence means `g` never got through:
+    # BU ISSUED present, G ISSUED absent, yet the target resumed
+    # and the shutdown breakpoint fired -- BU ISSUED sits on the
+    # line right before `g`, so reaching it means the script
+    # reached `g`. The markers are plain .echo lines, so
+    # ConvertFrom-CleanKdLog can read them without parsing
+    # debugger output.
     # Round 34: the breakpoint is BACK (round 27-32 order). The
     # round 33 minimal script never ran at all -- START is absent
     # from the round 33 micpe-kd.log, so the minimal round proved
@@ -1916,8 +1920,16 @@ function Write-CleanKdInitScript {
     # KeBugCheckEx breakpoint alone captures nothing about the
     # failure. NtShutdownSystem is the shutdown entry (exported, so
     # `bu` resolves at once): it dumps the call stack, the registers,
-    # and the process list (is smss/csrss/winlogon running?) -- the
-    # stack names the requester. HalpPowerWriteResetCommand is the
+    # and the process list (is smss/csrss/winlogon running?). Round
+    # 20 showed the stack alone does NOT name the requester -- it
+    # ends in two unsigned user-mode frames
+    # (0x00007fff`a5ef2654, 0x00007ff6`dc133905) -- so round 21 adds
+    # `!thread` (names the owning process of the calling thread)
+    # and `!peb` (the module list, so the check record can attribute
+    # the user-mode return address to its module) before `!process`.
+    # Both are kernel-mode, no-argument extensions: either one
+    # printing an error line still leaves `g` to run.
+    # HalpPowerWriteResetCommand is the
     # backstop (the kernel itself may shut down without going through
     # NtShutdownSystem): it is NOT exported, so `bu` stays deferred
     # until the pre-staged ntkrnlmp.pdb loads, and its command is
@@ -1928,7 +1940,7 @@ function Write-CleanKdInitScript {
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
-        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !process 0 0; g"'
+        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
@@ -3078,6 +3090,7 @@ function ConvertFrom-CleanKdLog {
         InitGIssued     = $false
         ShutdownRequested = $false
         PowerWriteHit   = $false
+        ShutdownCallerProcess = $null
         Reason          = 'KD log is empty (cdb produced no output)'
     }
     if ([string]::IsNullOrWhiteSpace($Content)) { return $result }
@@ -3108,6 +3121,31 @@ function ConvertFrom-CleanKdLog {
         # shut down without NtShutdownSystem).
         if ($l -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $result.ShutdownRequested = $true }
         if ($l -match '^\s*\*\*\* HALPPOWERWRITERESETCOMMAND HIT \*\*\*\s*$') { $result.PowerWriteHit = $true }
+    }
+    # Round 21 (seed rerun 21): name the shutdown caller. The
+    # NtShutdownSystem breakpoint now runs `!thread`, whose output
+    # has an `Owning Process <addr> Image: <name.exe>` line for the
+    # calling thread (Microsoft Learn, !thread: "Owning Process"
+    # is the process the thread belongs to). Scan only the block
+    # from the HIT marker to the `!process` dump header: the `kd>
+    # bu ...` command echo contains no such line, and the process
+    # dump's own `Image:` lines are a different shape. The `!peb`
+    # module list is evidence for the check record (which module
+    # the user-mode return address belongs to), not parsed here.
+    # No such line (the extension errored) leaves the field empty
+    # -- the caller stays unnamed, never guessed.
+    if ($result.ShutdownRequested) {
+        $shutdownIdx = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $shutdownIdx = $i; break }
+        }
+        if ($shutdownIdx -ge 0) {
+            for ($i = $shutdownIdx + 1; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*') { break }
+                $m = [regex]::Match($lines[$i], 'Owning Process\s+\S+\s+Image:\s+(\S+)')
+                if ($m.Success) { $result.ShutdownCallerProcess = $m.Groups[1].Value; break }
+            }
+        }
     }
     $result.BrokeIn = ($markerIdx -ge 0)
     # Bugcheck banner (cdb prints it when it breaks in on the bugcheck):
@@ -3194,9 +3232,15 @@ function ConvertFrom-CleanKdLog {
         else {
             if ($result.InitStarted) {
                 # The round 30 init script echoes its own progress,
-                # so the log itself says where the session stopped:
-                # START with no G ISSUED means the transport dropped
-                # while the script ran and `g` never got through.
+                # so the log itself says where the session stopped.
+                # Round 21: G ISSUED only prints if a later
+                # break-in resumes the script tail -- its absence
+                # with BU ISSUED present does NOT mean `g` never
+                # got through (round 20: BU ISSUED present, G
+                # ISSUED absent, yet the target resumed and the
+                # shutdown breakpoint fired). BU ISSUED sits on the
+                # line right before `g`, so reaching it means the
+                # script reached `g`.
                 if ($result.InitGIssued) {
                     if ($result.InitBuIssued) {
                         $result.Reason = 'KD connected and the init script ran (g issued), but the KeBugCheckEx breakpoint never fired (the guest never bugchecked, or the breakpoint did not resolve)'
@@ -3212,7 +3256,17 @@ function ConvertFrom-CleanKdLog {
                     }
                 }
                 else {
-                    $result.Reason = 'KD connected and the init script started, but g was never issued (the transport dropped while the script ran)'
+                    if ($result.InitBuIssued) {
+                        if ($result.ShutdownRequested -or $result.PowerWriteHit) {
+                            $result.Reason = 'KD connected and the init script armed the breakpoints; g was issued (a shutdown breakpoint fired later), but the G ISSUED marker never printed (it only prints if a later break-in resumes the script tail)'
+                        }
+                        else {
+                            $result.Reason = 'KD connected and the init script armed the breakpoints (BU ISSUED) and reached g; the G ISSUED marker never printed (it only prints if a later break-in resumes the script tail -- its absence does not mean g never got through)'
+                        }
+                    }
+                    else {
+                        $result.Reason = 'KD connected and the init script started, but g was never issued (the transport dropped while the script ran)'
+                    }
                 }
             }
             else {
@@ -3315,6 +3369,22 @@ function Get-CleanBlackScreenGateError {
         $bf = $_.PSObject.Properties['BlackFraction']
         ($null -ne $bf) -and ($bf.Value -lt 1)
     }).Count -gt 0
+    # Round 21 (seed rerun 21): a non-black shot at index 2 or
+    # later (shot-03 onward) means boot progressed past firmware
+    # -- in round 20 shot-03 carried the Windows spinner (a white
+    # arc / dot under the TianoCore frame) before going black, so
+    # "only the firmware screen rendered, then black" mislabels
+    # it. A non-black shot only at index 0-1 is the firmware screen
+    # itself (round 20: shot-02 was still TianoCore); only that
+    # case keeps the firmware wording.
+    $spinnerRendered = $false
+    for ($i = 2; $i -lt $Classifications.Count; $i++) {
+        $bf = $Classifications[$i].PSObject.Properties['BlackFraction']
+        if (($null -ne $bf) -and ($bf.Value -lt 1)) { $spinnerRendered = $true; break }
+    }
+    if ($spinnerRendered) {
+        return 'QEMU screen check failed: firmware screen, then a brief spinner, then black (boot progressed past firmware into Windows boot, then no display output); the system never reached LogonUI'
+    }
     if ($firmwareRendered) {
         return 'QEMU screen check failed: only the firmware (TianoCore) screen rendered, then black (boot stalled after firmware / no display output); the system never reached LogonUI'
     }
@@ -4180,7 +4250,10 @@ try {
     # kd.log, so both flags stay false there).
     $kdShutdown = ConvertFrom-CleanKdLog -Content (Get-Content -LiteralPath $kdLog -Raw -ErrorAction SilentlyContinue) -Transport $KdTransport
     if ($kdShutdown.ShutdownRequested -or $kdShutdown.PowerWriteHit) {
-        throw 'QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log); the guest never reached LogonUI -- not a black-screen boot stall'
+        # Round 21: name the caller in the verdict when the parser
+        # found one (from the !thread Owning Process line).
+        $caller = if ($kdShutdown.ShutdownCallerProcess) { ('; shutdown caller: {0}' -f $kdShutdown.ShutdownCallerProcess) } else { '' }
+        throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller)
     }
     if ($blackScreenError) { throw $blackScreenError }
     if ($kdCaptured -and $classifications.Count -gt 0 -and @($classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -eq 0) {

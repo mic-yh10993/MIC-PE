@@ -2704,9 +2704,12 @@ DBGHELP: Timeout to store: d:\a\mic-pe\mic-pe\verify-clean-out\kd-symbols*https:
     It 'writes the init script with echo markers around bu and g, in order (round 34)' {
         # Round 34: the breakpoint is back. The markers must bracket
         # the commands that matter: START first, then bu/bl/BU
-        # ISSUED, then g, then G ISSUED last (it only prints on the
-        # next break-in, so its absence with START present means `g`
-        # never got through).
+        # ISSUED, then g, then G ISSUED last. G ISSUED only prints
+        # if a later break-in resumes the script tail -- its
+        # absence with BU ISSUED present does NOT mean `g` never
+        # got through (round 20: BU ISSUED present, G ISSUED
+        # absent, yet the target resumed and hit the shutdown
+        # breakpoint).
         Write-CleanKdInitScript -InitScriptPath $script:r30KdInit
         $init = Get-Content -LiteralPath $script:r30KdInit
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
@@ -2763,9 +2766,15 @@ DBGHELP: Timeout to store: d:\a\mic-pe\mic-pe\verify-clean-out\kd-symbols*https:
         $parsed.InitStarted | Should -BeTrue
         $parsed.InitBuIssued | Should -BeTrue
         $parsed.InitGIssued | Should -BeFalse
-        # The reason must say where the session stopped: the script
-        # started but `g` never issued.
-        $parsed.Reason | Should -Match 'init script started, but g was never issued'
+        # Round 21 (seed rerun 21): the old reason claimed `g` never
+        # issued whenever G ISSUED was absent -- round 20 disproved
+        # it (BU ISSUED present, G ISSUED absent, yet the target
+        # resumed and hit the shutdown breakpoint). BU ISSUED is
+        # the line right before `g`, so reaching it means the
+        # script reached `g`; the G ISSUED marker only prints if a
+        # later break-in resumes the script tail.
+        $parsed.Reason | Should -Match 'reached g'
+        $parsed.Reason | Should -Not -Match 'g was never issued'
     }
 
     It 'keeps the round 26 reason for a log with no init markers (pre-round-30 logs)' {
@@ -2892,7 +2901,7 @@ The transport connection between host kernel debugger and target Windows seems l
         $report | Should -Match '--- symbol pre-stage \(round 34, ntkrnlmp\.pdb\) ---'
         $report | Should -Match 'outcome: cached'
         $report | Should -Match 'live KD init script: started=True, bu-issued=True, g-issued=False'
-        $report | Should -Match 'init script started, but g was never issued'
+        $report | Should -Match 'reached g'
     }
 
     It 'omits the pre-stage section when no summary file exists' {
@@ -3676,9 +3685,12 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
         # The shutdown entry breakpoint dumps the call stack, the
-        # registers, and the process list (is smss/winlogon running?),
-        # then resumes -- the shutdown must proceed, not freeze.
-        $lines[2] | Should -Match '\bk\b; r; !process 0 0; g"$'
+        # registers, the calling thread (!thread: which process
+        # called NtShutdownSystem), the PEB module list (!peb: which
+        # module the user-mode return address belongs to), and the
+        # process list (is smss/winlogon running?), then resumes --
+        # the shutdown must proceed, not freeze.
+        $lines[2] | Should -Match '\bk\b; r; !thread; !peb; !process 0 0; g"$'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         $lines[3] | Should -Match 'HALPPOWERWRITERESETCOMMAND HIT'
         # The power-write breakpoint is minimal (the system is
@@ -3708,7 +3720,7 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # inside its quotes; the anchored match must not fire on it.
         $log = @'
 Connected to Windows 10 22621 x64 target at (Sat Nov 28 19:47:11.855 2026 (UTC + 0:00)), ptr64 TRUE
-kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !process 0 0; g"
+kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
 kd> bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
 *** KD-INIT START ***
 *** KD-INIT BU ISSUED ***
@@ -4176,6 +4188,367 @@ Shutdown occurred at (Sun Nov 29 00:32:19.596 2026 (UTC + 0:00))...unloading all
         $err | Should -Match 'never reached LogonUI'
         $allBlack = @(
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+        )
+        Get-CleanBlackScreenGateError -Classifications $allBlack -KdCaptured $false | Should -Match 'every screenshot is a black screen'
+    }
+}
+
+Describe 'Round 42 seed (rerun 21) KD shutdown caller identification' {
+    BeforeAll {
+        # Same dot-source pattern as the round 19/20 blocks above:
+        # -ParseOnly loads the function definitions without running
+        # the verify; the OVMF code file is a 3,653,632-byte stub
+        # (the size the verifier expects).
+        $script:r21Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r21-$(Get-Random)"
+        $script:r21Share = Join-Path $script:r21Dir 'share'
+        New-Item -ItemType Directory -Path $script:r21Share -Force | Out-Null
+        $script:r21Iso = Join-Path $script:r21Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r21Iso -Force | Out-Null
+        $script:r21Work = Join-Path $script:r21Dir 'work'
+        New-Item -ItemType Directory -Path $script:r21Work -Force | Out-Null
+        $script:r21Code = Join-Path $script:r21Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r21Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r21Iso -OvmfPath $script:r21Code -WorkDir $script:r21Work
+        $script:r21Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r21KdInit = Join-Path $script:r21Work 'kd-init.txt'
+        $script:r21MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r21Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R21MockKd {
+            # Same launcher as the round 19/20 blocks: MockKd.ps1
+            # with the argv Start-CleanKdSession builds, stdin
+            # redirected; ExtraArgs appends mock-only flags such
+            # as -bonc and -shutdownhit (the mock appends a fake
+            # NTSHUTDOWNSYSTEM HIT block once the init script ran).
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r21Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r21MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R21MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+
+        # Synthetic kdnet transcript modeled on the REAL round 20
+        # micpe-kd.log (main-dialogue-verified, kd.log lines
+        # 66-141): -d -bonc broke in at connect, the init script
+        # ran, the NtShutdownSystem breakpoint hit at 02:42:28
+        # (kernel up ~143 s), !thread names winlogon.exe as the
+        # owning process and !peb lists winlogon.exe at
+        # 00007ff6`dc100000 (the 0x00007ff6`dc133905 frame) and
+        # ntdll.dll (the 0x00007fff`a5ef2654 frame). No LogonUI,
+        # no explorer. Note the G ISSUED marker is absent here --
+        # exactly like the real log -- yet the target resumed and
+        # the shutdown breakpoint fired, which is why the parser
+        # reason must not claim `g` never issued.
+        $script:r21KdLogShutdown = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 29 02:40:05.635 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff802`58228f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff802`583f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff802`582f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+
+*** KD-INIT BU ISSUED ***
+KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
+We are running at normal mode.
+refs.sys loaded.
+refs.sys loaded.
+KDTARGET: Refreshing KD connection
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffa908`8723f9d8 fffff802`5823dce5     nt!NtShutdownSystem
+01 ffffa908`8723f9e0 00007fff`a5ef2654     nt!KiSystemServiceCopyEnd+0x25
+02 00000098`aef7f618 00007ff6`dc133905     0x00007fff`a5ef2654
+03 00000098`aef7f620 00000000`00000000     0x00007ff6`dc133905
+rax=fffff802583f4c90 rbx=ffff8009b86e4080 rcx=0000000000000001
+rdx=0000000000000000 rsi=00000098aef7f728 rdi=0000000000000000
+rip=fffff802583f4c90 rsp=ffffa9088723f9d8 rbp=ffffa9088723fa60
+ r8=00000098aef7f518  r9=0000000000000000 r10=fffff802583f4c90
+r11=0000000000527e20 r12=0000000000000000 r13=00007ff6dc172208
+r14=0000000000000001 r15=0000000000000001
+iopl=0         nv up ei pl zr na po nc
+cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246
+nt!NtShutdownSystem:
+fffff802`583f4c90 4883ec28        sub     rsp,28h
+THREAD ffff8009b851a080  Cid 02d8.02dc  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Not impersonating
+DeviceMap                 ffff8009b851a080
+Owning Process            ffff8009b851a080       Image:         winlogon.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      182835891      Ticks: 0
+Context Switch Count      5989           IdealProcessor: 3
+Win32 Start Address 0x00007ff6dc1338d0
+Stack Init ffff95818476add0 Current ffff958184769d30
+Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000
+PEB at 00000098aea38000
+    InheritedAddressSpace:    No
+    ReadImageFileExecOptions: No
+    BeingDebugged:            No
+    ImageBaseAddress:         00007ff6dc100000
+    Ldr                       00007ffda341c4c0
+    Ldr.Initialized:          Yes
+    Ldr.InMemoryOrderModuleList:         00000231c3282f50 . 00000231c32af480
+                    Base TimeStamp                     Module
+            7ff6dc100000 61fc30c0 Feb 04 03:45:04 2022 C:\Windows\System32\winlogon.exe
+            7ffda32b0000 8a1bb6f3 Jun 05 07:08:35 2043 C:\Windows\SYSTEM32\ntdll.dll
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff8009b851a080
+    SessionId: 1  Cid: 02d8    Peb: 98aea38000  ParentCid: 0274
+    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.
+    Image: winlogon.exe
+Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+
+        # Same shape, but !thread printed nothing (extension
+        # error) -- the caller must stay unnamed, not guessed,
+        # while the shutdown is still captured.
+        $script:r21KdLogNoThread = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 29 02:40:05.635 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff802`58228f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff802`583f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff802`582f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+
+*** KD-INIT BU ISSUED ***
+KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
+We are running at normal mode.
+refs.sys loaded.
+refs.sys loaded.
+KDTARGET: Refreshing KD connection
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffa908`8723f9d8 fffff802`5823dce5     nt!NtShutdownSystem
+01 ffffa908`8723f9e0 00007fff`a5ef2654     nt!KiSystemServiceCopyEnd+0x25
+02 00000098`aef7f618 00007ff6`dc133905     0x00007fff`a5ef2654
+03 00000098`aef7f620 00000000`00000000     0x00007ff6`dc133905
+rax=fffff802583f4c90 rbx=ffff8009b86e4080 rcx=0000000000000001
+rdx=0000000000000000 rsi=00000098aef7f728 rdi=0000000000000000
+rip=fffff802583f4c90 rsp=ffffa9088723f9d8 rbp=ffffa9088723fa60
+ r8=00000098aef7f518  r9=0000000000000000 r10=fffff802583f4c90
+r11=0000000000527e20 r12=0000000000000000 r13=00007ff6dc172208
+r14=0000000000000001 r15=0000000000000001
+iopl=0         nv up ei pl zr na po nc
+cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246
+nt!NtShutdownSystem:
+fffff802`583f4c90 4883ec28        sub     rsp,28h
+THREAD ffff8009b851a080  Cid 02d8.02dc  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Unable to read thread data
+PEB at 00000098aea38000
+    InheritedAddressSpace:    No
+    ReadImageFileExecOptions: No
+    BeingDebugged:            No
+    ImageBaseAddress:         00007ff6dc100000
+    Ldr                       00007ffda341c4c0
+    Ldr.Initialized:          Yes
+    Ldr.InMemoryOrderModuleList:         00000231c3282f50 . 00000231c32af480
+                    Base TimeStamp                     Module
+            7ff6dc100000 61fc30c0 Feb 04 03:45:04 2022 C:\Windows\System32\winlogon.exe
+            7ffda32b0000 8a1bb6f3 Jun 05 07:08:35 2043 C:\Windows\SYSTEM32\ntdll.dll
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff8009b851a080
+    SessionId: 1  Cid: 02d8    Peb: 98aea38000  ParentCid: 0274
+    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.
+    Image: winlogon.exe
+Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+    }
+
+    AfterAll {
+        foreach ($p in $script:r21MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r21Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'writes the init script with !thread and !peb in the NtShutdownSystem breakpoint (round 21)' {
+        Write-CleanKdInitScript -InitScriptPath $script:r21KdInit
+        $lines = Get-Content -LiteralPath $script:r21KdInit
+        $lines.Count | Should -Be 8
+        $lines[0] | Should -Match '^\s*\.echo \*\*\* KD-INIT START \*\*\*\s*$'
+        $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        # !thread names the owning process (the caller), !peb
+        # lists the modules (which module the user-mode return
+        # address belongs to); both run before !process, and the
+        # trailing `g` lets the shutdown proceed.
+        $lines[2] | Should -Match '\bk\b; r; !thread; !peb; !process 0 0; g"$'
+        $lines[2] | Should -Not -Match '\.if'
+        $lines[6] | Should -Match '^\s*g\s*$'
+        $lines[7] | Should -Match 'KD-INIT G ISSUED'
+    }
+
+    It 'parses the shutdown caller process from the !thread Owning Process line (round 21)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r21KdLogShutdown -Transport 'kdnet'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'winlogon.exe'
+        $parsed.InitStarted | Should -BeTrue
+        $parsed.InitBuIssued | Should -BeTrue
+        $parsed.InitGIssued | Should -BeFalse
+    }
+
+    It 'leaves ShutdownCallerProcess empty when !thread printed nothing (round 21)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r21KdLogNoThread -Transport 'kdnet'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -BeNullOrEmpty
+        # The !peb module list is still in the log as evidence for
+        # the human checker, but the parser does not guess the
+        # process from it -- only !thread names it.
+    }
+
+    It 'does not false-positive the caller on the bu command echo (round 21)' {
+        $log = @'
+kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+kd> bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
+        $parsed.ShutdownRequested | Should -BeFalse
+        $parsed.ShutdownCallerProcess | Should -BeNullOrEmpty
+    }
+
+    It 'names the shutdown caller in the screen-gate verdict when the parser found one (round 21)' {
+        # Execution-level coverage of the verdict throw itself needs
+        # a QEMU run; assert the wiring in the source instead: the
+        # shutdown throw appends the caller when the parser field
+        # is set.
+        $script:r21Verify | Should -Match 'shutdown caller: \{0\}'
+        $script:r21Verify | Should -Match 'ShutdownCallerProcess'
+    }
+
+    It 'mock shutdown hit: the parser names the caller end to end (round 21)' {
+        # Same -d -bonc shape as the round 20 mock test, plus
+        # -shutdownhit: the mock appends a fake NTSHUTDOWNSYSTEM
+        # HIT block (modeled on the real round 20 kd.log) once the
+        # init script ran, and the parser must name winlogon.exe.
+        $log = Join-Path $script:r21Work 'micpe-kd-shutdownhit.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r21KdInit | Out-Null
+        $proc = Start-R21MockKd -KdLogPath $log -InitPath $script:r21KdInit -ExtraArgs @('-bonc', '-shutdownhit')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r21KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $state['BuIssued'] | Should -BeTrue
+        $content = Get-Content -LiteralPath $log -Raw
+        $content | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $content | Should -Match 'Owning Process'
+        $content | Should -Match 'ImageBaseAddress'
+        $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'winlogon.exe'
+        # The mock, like the real round 20 log, never prints
+        # G ISSUED -- yet the target resumed and the breakpoint
+        # fired, so the reason must say g was issued.
+        $parsed.InitGIssued | Should -BeFalse
+        $parsed.Reason | Should -Match 'g was issued'
+    }
+
+    It 'g-issued reason: BU ISSUED without G ISSUED no longer claims g never issued (round 21)' {
+        # Case 1: START + BU ISSUED, no hit -- the script reached
+        # `g`, the G ISSUED marker simply never printed.
+        $drop = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 29 02:40:05.635 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff802`58228f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff802`583f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff802`582f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+
+*** KD-INIT BU ISSUED ***
+'@
+        $parsedDrop = ConvertFrom-CleanKdLog -Content $drop -Transport 'kdnet'
+        $parsedDrop.Reason | Should -Match 'reached g'
+        $parsedDrop.Reason | Should -Not -Match 'g was never issued'
+
+        # Case 2: the round 20 shape -- BU ISSUED, no G ISSUED,
+        # but the shutdown breakpoint fired, so `g` did go through.
+        $parsedHit = ConvertFrom-CleanKdLog -Content $script:r21KdLogShutdown -Transport 'kdnet'
+        $parsedHit.Reason | Should -Match 'g was issued'
+
+        # Case 3: START only, no BU ISSUED -- the old wording
+        # still applies: the script died before reaching `g`.
+        $startOnly = @'
+Connected to Windows 10 22621 x64 target at (Sat Nov 29 02:40:05.635 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+'@
+        $parsedStart = ConvertFrom-CleanKdLog -Content $startOnly -Transport 'kdnet'
+        $parsedStart.Reason | Should -Match 'g was never issued'
+    }
+
+    It 'black-screen verdict names the brief spinner when a later shot rendered (round 21)' {
+        # Round 20: shot-01/02 were TianoCore, shot-03 carried the
+        # Windows spinner (a white arc / dot) before going black.
+        # Get-CleanBlackScreenGateError takes the classifications in
+        # shot order (shot-01..08, sorted by name).
+        $spinner = @(
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.85 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.85 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.99 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+        )
+        Get-CleanBlackScreenGateError -Classifications $spinner -KdCaptured $false | Should -Match 'firmware screen, then a brief spinner, then black'
+        Get-CleanBlackScreenGateError -Classifications $spinner -KdCaptured $false | Should -Not -Match 'only the firmware'
+
+        # Only shot-01/02 non-black (the firmware screen itself):
+        # keeps the round 20 firmware wording.
+        $firmwareOnly = @(
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.85 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.85 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
+        )
+        Get-CleanBlackScreenGateError -Classifications $firmwareOnly -KdCaptured $false | Should -Match 'only the firmware \(TianoCore\) screen rendered, then black'
+
+        # All black: unchanged.
+        $allBlack = @(
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
+            [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
         )
         Get-CleanBlackScreenGateError -Classifications $allBlack -KdCaptured $false | Should -Match 'every screenshot is a black screen'

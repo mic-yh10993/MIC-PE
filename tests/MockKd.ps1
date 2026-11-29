@@ -24,6 +24,11 @@
 #     as a kernel module is loaded"). The mock breaks in after the
 #     first "refs.sys loaded." line -- the first module load after
 #     connect in the real r19 log.
+#   -shutdownhit    : once the init script has run (the breakpoints
+#     were set), append a fake NTSHUTDOWNSYSTEM HIT block modeled
+#     on the real round 20 micpe-kd.log (!thread names winlogon.exe,
+#     !peb lists winlogon.exe/ntdll.dll) -- the guest shuts itself
+#     down and hits the shutdown breakpoint.
 # Default (no flags): the round 18 behaviour -- the target never
 # breaks in on its own, so without a '.break' on stdin the -c script
 # never runs and no KD-INIT marker ever appears.
@@ -37,6 +42,7 @@ $noConnect = $false
 $noCOnBreak = $false
 $bonc = $false
 $breakOnModuleLoad = $false
+$shutdownHit = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-logo' -and ($i + 1) -lt $args.Count) { $logo = $args[$i + 1] }
     if ($args[$i] -eq '-c' -and ($i + 1) -lt $args.Count) {
@@ -47,6 +53,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-noc-on-break') { $noCOnBreak = $true }
     if ($args[$i] -eq '-bonc') { $bonc = $true }
     if ($args[$i] -eq '-d') { $breakOnModuleLoad = $true }
+    if ($args[$i] -eq '-shutdownhit') { $shutdownHit = $true }
 }
 if (-not $logo) { exit 1 }
 
@@ -58,6 +65,63 @@ function Add-MockKdLogLine {
 $script:mockBpCount = 0
 $script:mockPendingLines = @()
 $script:mockScriptRan = $false
+$script:mockHitEmitted = $false
+
+function Add-MockKdShutdownHit {
+    # Round 21: a fake NTSHUTDOWNSYSTEM HIT block, modeled on the
+    # real round 20 micpe-kd.log (02:42:28, kernel up ~143 s): the
+    # call stack with the two unsigned user-mode frames, the
+    # !thread output naming winlogon.exe as the owning process,
+    # the !peb module list (winlogon.exe at 00007ff6`dc100000,
+    # ntdll.dll), and the !process dump (no LogonUI, no explorer).
+    # Emitted once, only after the init script ran (so the
+    # breakpoints were actually set).
+    if ($script:mockHitEmitted) { return }
+    $script:mockHitEmitted = $true
+    Add-MockKdLogLine -Line '*** NTSHUTDOWNSYSTEM HIT ***'
+    Add-MockKdLogLine -Line ' # Child-SP          RetAddr               Call Site'
+    Add-MockKdLogLine -Line '00 ffffa908`8723f9d8 fffff802`5823dce5     nt!NtShutdownSystem'
+    Add-MockKdLogLine -Line '01 ffffa908`8723f9e0 00007fff`a5ef2654     nt!KiSystemServiceCopyEnd+0x25'
+    Add-MockKdLogLine -Line '02 00000098`aef7f618 00007ff6`dc133905     0x00007fff`a5ef2654'
+    Add-MockKdLogLine -Line '03 00000098`aef7f620 00000000`00000000     0x00007ff6`dc133905'
+    Add-MockKdLogLine -Line 'rax=fffff802583f4c90 rbx=ffff8009b86e4080 rcx=0000000000000001'
+    Add-MockKdLogLine -Line 'rdx=0000000000000000 rsi=00000098aef7f728 rdi=0000000000000000'
+    Add-MockKdLogLine -Line 'rip=fffff802583f4c90 rsp=ffffa9088723f9d8 rbp=ffffa9088723fa60'
+    Add-MockKdLogLine -Line ' r8=00000098aef7f518  r9=0000000000000000 r10=fffff802583f4c90'
+    Add-MockKdLogLine -Line 'r11=0000000000527e20 r12=0000000000000000 r13=00007ff6dc172208'
+    Add-MockKdLogLine -Line 'r14=0000000000000001 r15=0000000000000001'
+    Add-MockKdLogLine -Line 'iopl=0         nv up ei pl zr na po nc'
+    Add-MockKdLogLine -Line 'cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246'
+    Add-MockKdLogLine -Line 'nt!NtShutdownSystem:'
+    Add-MockKdLogLine -Line 'fffff802`583f4c90 4883ec28        sub     rsp,28h'
+    Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 02d8.02dc  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
+    Add-MockKdLogLine -Line 'Not impersonating'
+    Add-MockKdLogLine -Line 'DeviceMap                 ffff8009b851a080'
+    Add-MockKdLogLine -Line 'Owning Process            ffff8009b851a080       Image:         winlogon.exe'
+    Add-MockKdLogLine -Line 'Attached Process          N/A            Image:         N/A'
+    Add-MockKdLogLine -Line 'Wait Start TickCount      182835891      Ticks: 0'
+    Add-MockKdLogLine -Line 'Context Switch Count      5989           IdealProcessor: 3'
+    Add-MockKdLogLine -Line 'Win32 Start Address 0x00007ff6dc1338d0'
+    Add-MockKdLogLine -Line 'Stack Init ffff95818476add0 Current ffff958184769d30'
+    Add-MockKdLogLine -Line 'Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000'
+    Add-MockKdLogLine -Line 'PEB at 00000098aea38000'
+    Add-MockKdLogLine -Line '    InheritedAddressSpace:    No'
+    Add-MockKdLogLine -Line '    ReadImageFileExecOptions: No'
+    Add-MockKdLogLine -Line '    BeingDebugged:            No'
+    Add-MockKdLogLine -Line '    ImageBaseAddress:         00007ff6dc100000'
+    Add-MockKdLogLine -Line '    Ldr                       00007ffda341c4c0'
+    Add-MockKdLogLine -Line '    Ldr.Initialized:          Yes'
+    Add-MockKdLogLine -Line '    Ldr.InMemoryOrderModuleList:         00000231c3282f50 . 00000231c32af480'
+    Add-MockKdLogLine -Line '                    Base TimeStamp                     Module'
+    Add-MockKdLogLine -Line '            7ff6dc100000 61fc30c0 Feb 04 03:45:04 2022 C:\Windows\System32\winlogon.exe'
+    Add-MockKdLogLine -Line '            7ffda32b0000 8a1bb6f3 Jun 05 07:08:35 2043 C:\Windows\SYSTEM32\ntdll.dll'
+    Add-MockKdLogLine -Line '**** NT ACTIVE PROCESS DUMP ****'
+    Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
+    Add-MockKdLogLine -Line '    SessionId: 1  Cid: 02d8    Peb: 98aea38000  ParentCid: 0274'
+    Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
+    Add-MockKdLogLine -Line '    Image: winlogon.exe'
+    Add-MockKdLogLine -Line 'Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.'
+}
 
 function Invoke-MockKdScriptLine {
     param([string] $Line)
@@ -141,6 +205,12 @@ if (-not $noConnect) {
     }
 }
 
+if ($shutdownHit -and $script:mockScriptRan) {
+    # The init script ran at connect (e.g. -bonc): the guest runs
+    # on and shuts itself down, hitting the shutdown breakpoint.
+    Add-MockKdShutdownHit
+}
+
 while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line) { break }
@@ -172,6 +242,11 @@ while ($true) {
         # A debugger command typed at the prompt (the stage-2 replay
         # sends the init lines one by one).
         $null = Invoke-MockKdScriptLine -Line $t
+    }
+    if ($shutdownHit -and $script:mockScriptRan) {
+        # The init script ran at this break-in (e.g. a .break after
+        # connect): the guest runs on and shuts itself down.
+        Add-MockKdShutdownHit
     }
 }
 exit 0
