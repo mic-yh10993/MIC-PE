@@ -2080,6 +2080,29 @@ function Write-CleanKdInitScript {
     # reference itself boots with pku2u.dll / cloudap.dll
     # missing) -- the hypothesis is weakened, not confirmed, so
     # no .reg change is made on it.
+    # Round 29: two evidence upgrades, both verified in
+    # r29-diag/mechanism-note.md. (1) The PspExitProcess command
+    # now also reads `? poi(@teb+0x68)` after `!process @rdx 0`
+    # -- the exiting thread's LastErrorValue (the real failure
+    # status: the 0xC0000001 exit code is a hardcoded constant,
+    # the true status is SetLastError'd first). Best-effort only:
+    # the r27/r28 logs show the exiting thread's Teb is already 0
+    # at PspExitProcess, so the read is expected to print `Memory
+    # access error` and contribute nothing; the marker sits after
+    # the Image line, so the exit scan is unaffected. (2) A new
+    # kernel breakpoint on NtTerminateProcess -- a kernel export,
+    # so `bu` binds like the other kernel breakpoints, and at its
+    # entry the thread is still alive (RtlExitUserProcess ->
+    # NtTerminateProcess -> PspExitThread -> PspExitProcess), so
+    # the TEB is valid and the LastErrorValue can actually be
+    # read. It reads `!thread` (who is exiting), `? @rcx` (the
+    # process handle: -1 is self-termination), `? @rdx` (the exit
+    # code) and `? poi(@teb+0x68)` (the LastErrorValue; _TEB
+    # offset 0x68 verified against ntdll.pdb, TPI stream). The
+    # new `bu` sits AFTER the wininit `bu`, so wininit stays
+    # breakpoint 4 and NtTerminateProcess is 5. A `?` that errors
+    # only prints an error line and never swallows `g` (same as
+    # the `.trap` precedent in round 26); no `.if` anywhere.
     # Round 27: the PspExitProcess command now runs `.reload
     # /user; k` after the first `k`, the same mechanism round 24
     # proved at the shutdown hit. Round 26 showed lsass exits by
@@ -2100,9 +2123,10 @@ function Write-CleanKdInitScript {
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
         'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
+        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; .echo *** LASTERROR ***; ? poi(@teb+0x68); g"'
         'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
+        'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; ? poi(@teb+0x68); g"'
         'ld wininit'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
@@ -3785,6 +3809,10 @@ function ConvertFrom-CleanKdLog {
         ProcessExitStacks = @()
         DeadProcess = $null
         DeadProcessKiller = $null
+        NtTerminateHit = $false
+        NtTerminateBlocks = @()
+        LastErrorValue = $null
+        LastErrorSource = $null
         PanicCallerResolved = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
@@ -3936,6 +3964,79 @@ function ConvertFrom-CleanKdLog {
             $result.DeadProcess = $before[$before.Count - 1].Image
             $result.DeadProcessKiller = $before[$before.Count - 1].Killer
         }
+    }
+    # Round 29: the LastErrorValue reads. The NtTerminateProcess
+    # breakpoint fires while the exiting thread is still alive
+    # (TEB valid): its block prints `!thread` (the Owning Process
+    # line names the exiting process) then three `?` lines in
+    # fixed order -- @rcx (process handle), @rdx (exit code),
+    # poi(@teb+0x68) (LastErrorValue). The PspExitProcess command
+    # now also prints a `*** LASTERROR ***` block after the
+    # `!process` dump: a single `? poi(@teb+0x68)` line when the
+    # read works, `Memory access error` when it does not (the
+    # expected case -- the exiting thread's Teb is 0 by then, six
+    # of six in the r27/r28 logs). Only Evaluate-expression lines
+    # count; an error line never becomes a value. The
+    # NtTerminateProcess value wins when both exist (read while
+    # the thread was alive); the PspExitProcess value is the
+    # fallback. poi() reads 8 bytes but LastErrorValue is a ULONG,
+    # so only the low 32 bits are kept (the high 4 bytes are
+    # CountOfOwnedCriticalSections). The lsass block wins when
+    # several processes terminated (lsass is the one that matters);
+    # otherwise the last block wins.
+    $ntBlocks = [System.Collections.Generic.List[pscustomobject]]::new()
+    $pspexitLastError = $null
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\*\*\* NTTERMINATE HIT \*\*\*\s*$') {
+            $evals = [System.Collections.Generic.List[pscustomobject]]::new()
+            $owner = $null
+            for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                $m = [regex]::Match($lines[$j], 'Evaluate expression:\s*(-?\d+)\s*=\s*([0-9a-fA-F`]+)')
+                if ($m.Success) {
+                    $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
+                    continue
+                }
+                if ($null -eq $owner) {
+                    $tm = [regex]::Match($lines[$j], 'Owning Process\s+\S+\s+Image:\s+(\S+)')
+                    if ($tm.Success) { $owner = $tm.Groups[1].Value; continue }
+                }
+            }
+            if ($evals.Count -ge 3) {
+                $lowHex = $evals[2].Hex
+                if ($lowHex.Length -ge 8) { $lowHex = $lowHex.Substring($lowHex.Length - 8) }
+                $ntBlocks.Add([pscustomobject]@{
+                    Process = $owner
+                    Handle = [long]$evals[0].Dec
+                    ExitCode = [long]$evals[1].Dec
+                    LastErrorValue = [long]([Convert]::ToUInt32($lowHex, 16))
+                })
+            }
+        }
+        elseif ($lines[$i] -match '^\s*\*\*\* LASTERROR \*\*\*\s*$') {
+            for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                $m = [regex]::Match($lines[$j], 'Evaluate expression:\s*-?\d+\s*=\s*([0-9a-fA-F`]+)')
+                if ($m.Success) {
+                    $hex = $m.Groups[1].Value.Replace('`', '').ToLowerInvariant()
+                    if ($hex.Length -ge 8) { $hex = $hex.Substring($hex.Length - 8) }
+                    $pspexitLastError = [long]([Convert]::ToUInt32($hex, 16))
+                    break
+                }
+            }
+        }
+    }
+    if ($ntBlocks.Count -gt 0) {
+        $result.NtTerminateHit = $true
+        $result.NtTerminateBlocks = @($ntBlocks)
+        $lsassNt = @($ntBlocks | Where-Object { $_.Process -eq 'lsass.exe' })
+        $chosenNt = if ($lsassNt.Count -gt 0) { $lsassNt[$lsassNt.Count - 1] } else { $ntBlocks[$ntBlocks.Count - 1] }
+        $result.LastErrorValue = $chosenNt.LastErrorValue
+        $result.LastErrorSource = 'ntterminate'
+    }
+    elseif ($null -ne $pspexitLastError) {
+        $result.LastErrorValue = $pspexitLastError
+        $result.LastErrorSource = 'pspexit'
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
@@ -5235,6 +5336,14 @@ try {
             if ($kdShutdown.DeadProcessKiller) {
                 $dead += ('; terminated by {0}' -f $kdShutdown.DeadProcessKiller)
             }
+        }
+        # Round 29: name the last error the exiting thread
+        # carried, when the NtTerminateProcess / PspExitProcess
+        # read actually produced a non-zero value (0 means
+        # LastError was never set -- not evidence -- so it stays
+        # out of the verdict).
+        if ($kdShutdown.LastErrorValue) {
+            $dead += ('; last error at exit: 0x{0:x8} ({1})' -f $kdShutdown.LastErrorValue, $kdShutdown.LastErrorSource)
         }
         # Round 26: name only the shutdown path that actually
         # fired. The round 25 verdict wrote
