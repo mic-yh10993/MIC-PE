@@ -3716,16 +3716,21 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # the shutdown must proceed, not freeze. Round 24: the
         # command reloads the user-mode symbols (`.reload /user`)
         # and runs `k` a second time, so the user-mode frames
-        # resolve live.
-        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; \.trap @rsp\+8; du poi\(@rdi\+8\); du poi\(@rsi\+8\); g"$'
+        # resolve live. Round 27: the `.trap` read at the end is
+        # gone -- the round 26 log falsified it (trap frame zeroes
+        # the registers, `du` mis-parses, rdi already 0).
+        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; g"$'
+        $lines[2] | Should -Not -Match '\.trap'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         $lines[3] | Should -Match 'HALPPOWERWRITERESETCOMMAND HIT'
         # The power-write breakpoint is minimal (the system is
         # mid-shutdown, interrupts off): stack + registers only.
         $lines[3] | Should -Match '\bk\b; r; g"$'
         # Round 24: the process-exit breakpoint sits between the
-        # kernel breakpoints and the wininit load trap.
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
+        # kernel breakpoints and the wininit load trap. Round 27:
+        # the exit command runs `.reload /user; k` after the
+        # first `k`, so the user-mode frames resolve live.
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         # Round 22: the panic breakpoint catches the trigger one
         # level up -- wininit's death worker calling
@@ -4457,8 +4462,12 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         # !thread names the owning process (the caller), !peb
         # lists the modules (which module the user-mode return
         # address belongs to); both run before !process, and the
-        # trailing `g` lets the shutdown proceed.
-        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; \.trap @rsp\+8; du poi\(@rdi\+8\); du poi\(@rsi\+8\); g"$'
+        # trailing `g` lets the shutdown proceed. Round 27: the
+        # `.trap` read at the end is gone -- the round 26 log
+        # falsified it (trap frame zeroes the registers, `du`
+        # mis-parses, rdi already 0).
+        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; g"$'
+        $lines[2] | Should -Not -Match '\.trap'
         $lines[2] | Should -Not -Match '\.if'
         $lines[10] | Should -Match '^\s*g\s*$'
         $lines[11] | Should -Match 'KD-INIT G ISSUED'
@@ -4866,7 +4875,10 @@ Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
+        # Round 27: the exit command runs `.reload /user; k`
+        # after the first `k`, so the user-mode frames resolve
+        # live to the process-internal caller.
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         # Round 22: the panic breakpoint catches the trigger one
         # level up. rcx/rdx are PUNICODE_STRINGs (pointers to the
@@ -5272,8 +5284,10 @@ Shutdown occurred at (Sun Nov 29 07:03:17.416 2026 (UTC + 0:00))...unloading all
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         # Round 24: the process-exit breakpoint sits between the
         # kernel breakpoints and the wininit load trap (see the
-        # round 24 block for the mechanism).
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
+        # round 24 block for the mechanism). Round 27: the exit
+        # command runs `.reload /user; k` after the first `k`, so
+        # the user-mode frames resolve live.
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         # Round 23: the load trap arms BEFORE the deferred
         # breakpoint is registered, so a wininit.exe load that
         # lands between the two lines still trips it. The -c
@@ -5644,8 +5658,12 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         # Learn, .reload /user: needed while performing kernel
         # debugging, user-mode symbols are not loaded unless this
         # command is executed). A failed reload only prints an
-        # error line and never swallows `g`.
-        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; \.trap @rsp\+8; du poi\(@rdi\+8\); du poi\(@rsi\+8\); g"$'
+        # error line and never swallows `g`. Round 27: the
+        # `.trap` read at the end is gone -- the round 26 log
+        # falsified it (trap frame zeroes the registers, `du`
+        # mis-parses, rdi already 0).
+        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; g"$'
+        $lines[2] | Should -Not -Match '\.trap'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         $lines[3] | Should -Match 'HALPPOWERWRITERESETCOMMAND HIT'
         # Round 24: the process-exit breakpoint -- a KERNEL
@@ -5659,8 +5677,11 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         # dead process deterministically. `sxe epr` is deliberately
         # NOT used: Microsoft Learn says the process-exit event
         # applies only to user-mode debugging and does not occur
-        # in kernel mode.
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
+        # in kernel mode. Round 27: the exit command runs
+        # `.reload /user; k` after the first `k`, so the
+        # user-mode frames resolve live to the process-internal
+        # caller (round 26 left them as bare addresses).
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
         $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
@@ -6066,7 +6087,7 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         $lines.Count | Should -Be 12
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
-        # Round 26: the shutdown command reads the panic strings
+        # Round 26: the shutdown command read the panic strings
         # off the trap frame (see r26-diag/mechanism-note.md) --
         # `.trap @rsp+8` sets the register context to the trap
         # frame at rsp+8 (verified +8 in the round 24 and 25
@@ -6075,9 +6096,15 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         # rdx->rsi at entry, never overwritten before the
         # NtShutdownSystem call). A failed `du` only prints an
         # error line and never swallows `g`.
+        # Round 27: that `.trap` read is GONE -- the round 26 log
+        # falsified it (the trap frame zeroes the registers and
+        # the `du` lines mis-parse, r27-diag/mechanism-note.md),
+        # so the shutdown command now ends at `!process 0 0; g`
+        # and no `.trap` appears anywhere in the script.
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
-        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; \.trap @rsp\+8; du poi\(@rdi\+8\); du poi\(@rsi\+8\); g"$'
+        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; g"$'
+        $lines[2] | Should -Not -Match '\.trap'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         $lines[3] | Should -Match 'HALPPOWERWRITERESETCOMMAND HIT'
         # Round 26: the exit breakpoint now also dumps the kernel
@@ -6086,7 +6113,14 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         # `!thread` (the owning process of the terminating
         # thread), before naming the exiting process with
         # `!process @rdx 0`.
-        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
+        # Round 27: the exit command runs `.reload /user; k`
+        # after the first `k`, so the user-mode frames resolve
+        # live to the process-internal caller (round 26 left them
+        # as bare addresses; the offline resolution in
+        # r27-diag/mechanism-note.md named
+        # ntdll!RtlExitUserProcess+0xb8 and
+        # ntdll!NtTerminateProcess+0x14 for the lsass exit).
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
         $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
@@ -6152,15 +6186,19 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         $parsed.PanicCallerResolved | Should -BeTrue
     }
 
-    It 'mock process exit then shutdown: killer, stack and trap strings wire through (round 26)' {
+    It 'mock process exit then shutdown: killer, exit stack and empty shutdown strings wire through (round 27)' {
         # -processexit fires first (csrss.exe exits -- its own
         # thread terminates it, so the killer is itself), then the
         # shutdown breakpoint (wininit's death worker reaches
         # NtShutdownSystem, `.reload /user` resolves the second
-        # stack, `.trap` reads the panic strings), then wininit.exe
-        # itself exits during the shutdown -- the parser must name
-        # csrss.exe (not wininit.exe) as the dead process, with
-        # csrss.exe as its killer and the trap-frame strings.
+        # stack), then wininit.exe itself exits during the
+        # shutdown -- the parser must name csrss.exe (not
+        # wininit.exe) as the dead process, with csrss.exe as its
+        # killer. Round 27: the exit command's second `k` resolves
+        # the user-mode frames (ntdll!RtlExitUserProcess,
+        # KERNEL32!ExitProcess), and the shutdown command no
+        # longer runs `.trap` (falsified in round 26), so the
+        # shutdown strings stay empty -- never guessed.
         $log = Join-Path $script:r26Work 'micpe-kd-processexit.log'
         Write-CleanKdInitScript -InitScriptPath $script:r26KdInit | Out-Null
         $proc = Start-R26MockKd -KdLogPath $log -InitPath $script:r26KdInit -ExtraArgs @('-bonc', '-processexit')
@@ -6171,6 +6209,7 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         $content = Get-Content -LiteralPath $log -Raw
         $content | Should -Match 'PROCESS EXIT'
         $content | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $content | Should -Not -Match '\.trap @rsp'
         $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
         $parsed.ProcessExitHit | Should -BeTrue
         $parsed.DeadProcess | Should -Be 'csrss.exe'
@@ -6178,9 +6217,9 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         $parsed.ProcessExitKillers[0] | Should -Be 'csrss.exe'
         $parsed.ProcessExitStacks[0] | Should -Match 'nt!NtTerminateProcess'
         $parsed.ProcessExitStacks[0] | Should -Match 'ntdll!NtTerminateProcess'
-        $parsed.ShutdownStrings.Count | Should -Be 2
-        $parsed.ShutdownStrings[0] | Should -Be 'csrss.exe'
-        $parsed.ShutdownStrings[1] | Should -Be 'C:\Windows\System32\csrss.exe'
+        $parsed.ProcessExitStacks[0] | Should -Match 'ntdll!RtlExitUserProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'KERNEL32!ExitProcess'
+        $parsed.ShutdownStrings.Count | Should -Be 0
         $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
         $parsed.PanicCallerResolved | Should -BeTrue
     }
@@ -6202,5 +6241,308 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         $script:r26Verify | Should -Match 'DeadProcessKiller'
         $script:r26Verify | Should -Match 'terminated by'
         $script:r26Verify | Should -Match 'ShutdownStrings'
+    }
+}
+
+Describe 'Round 42 seed (rerun 27) KD exit user-mode caller and lsass symbol pre-stage' {
+    BeforeAll {
+        # Same dot-source pattern as the round 19/20/21/22/23/24/26 blocks.
+        $script:r27Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r27-$(Get-Random)"
+        $script:r27Share = Join-Path $script:r27Dir 'share'
+        New-Item -ItemType Directory -Path $script:r27Share -Force | Out-Null
+        $script:r27Iso = Join-Path $script:r27Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r27Iso -Force | Out-Null
+        $script:r27Work = Join-Path $script:r27Dir 'work'
+        New-Item -ItemType Directory -Path $script:r27Work -Force | Out-Null
+        $script:r27Code = Join-Path $script:r27Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r27Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r27Iso -OvmfPath $script:r27Code -WorkDir $script:r27Work
+        $script:r27Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r27KdInit = Join-Path $script:r27Work 'kd-init.txt'
+        $script:r27MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r27Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R27MockKd {
+            # Same launcher as the round 19/20/21/22/23/24/26 blocks.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r27Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r27MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R27MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+
+        # Synthetic kdnet transcript modeled on the REAL round 26
+        # micpe-kd.log (main-dialogue-verified): lsass.exe exits
+        # last before the shutdown (Cid 0324, ParentCid 0284
+        # wininit), its own thread terminates it (the `k` stack
+        # runs through NtTerminateProcess, `!thread` names
+        # lsass.exe), and the exit command's second `k` after
+        # `.reload /user` resolves the user-mode frames -- the
+        # offline resolution in r27-diag/mechanism-note.md named
+        # ntdll!RtlExitUserProcess+0xb8 and
+        # ntdll!NtTerminateProcess+0x14, and the frame above them
+        # is lsass!wmain (lsass.exe wmain is at RVA 0x20d0 per
+        # lsass.pdb; the failure handlers at 0x14000501e /
+        # 0x140005149 / 0x140005188 return the init status to
+        # wmain, which exits via ExitProcess). The shutdown hit
+        # follows with NO `.trap` block (round 27 removed it),
+        # so the shutdown strings stay empty. wininit.exe itself
+        # exits only AFTER the shutdown break -- that trailing
+        # exit must NOT become the dead process.
+        $script:r27KdLogLsassExit = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff801`26628f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff801`267f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff801`266f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+     3 e Disable Clear  fffff801`26c9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"
+     4 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"
+*** KD-INIT BU ISSUED ***
+KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
+We are running at normal mode.
+refs.sys loaded.
+refs.sys loaded.
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffff8585`6460f9d8 fffff803`7d2f4c90     nt!PspExitProcess+0x1a2
+01 ffff8585`6460fa00 fffff803`7d2f4d10     nt!NtTerminateProcess+0x45
+02 ffff8585`6460fa28 00007ffe`3f02f384     nt!KiSystemServiceCopyEnd+0x25
+03 00000062`366ff208 00000000`00000000     ntdll!NtTerminateProcess+0x14
+kd> .reload /user
+Loading User Symbols
+ # Child-SP          RetAddr               Call Site
+00 ffff8585`6460f9d8 fffff803`7d2f4c90     nt!PspExitProcess+0x1a2
+01 ffff8585`6460fa00 fffff803`7d2f4d10     nt!NtTerminateProcess+0x45
+02 ffff8585`6460fa28 00007ffe`3f02f384     nt!KiSystemServiceCopyEnd+0x25
+03 00000062`366ff208 00007ffe`3efe1378     ntdll!NtTerminateProcess+0x14
+04 00000062`366ff210 00007ffe`3d8a1234     ntdll!RtlExitUserProcess+0xb8
+05 00000062`366ff218 00007ff6`89b81234     KERNEL32!ExitProcess+0x9c
+06 00000062`366ff220 00000000`00000000     lsass!wmain+0x1a0
+THREAD ffff8009b851a080  Cid 0324.031c  Teb: 000000623618b000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+DeviceMap                 ffff8009b851a080
+Owning Process            ffff8009b851a080       Image:         lsass.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      182835891      Ticks: 0
+Context Switch Count      5989           IdealProcessor: 3
+Win32 Start Address 0x00007ff6db1be4d0
+Stack Init ffff95818476add0 Current ffff958184769d30
+Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000
+PROCESS ffffb486bf579140
+    SessionId: 0  Cid: 0324    Peb: 9012028000  ParentCid: 0284
+    DirBase: 10f617000  ObjectTable: ffffc88ccd8ae080  HandleCount: 157.
+    Image: lsass.exe
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffff8585`6460f9d8 fffff803`7d2f4c90     nt!NtShutdownSystem
+01 ffff8585`6460f9e0 00007ffd`f7a12654     nt!KiSystemServiceCopyEnd+0x25
+02 00000062`366ff208 00007ff6`89bc3905     0x00007ffd`f7a12654
+03 00000062`366ff210 00000000`00000000     0x00007ff6`89bc3905
+rax=fffff8037d2f4c90 rbx=ffffb486bf726080 rcx=0000000000000001
+rdx=0000000000000000 rsi=00000062366ff318 rdi=00000062366ff2f0
+rip=fffff8037d2f4c90 rsp=ffff85856460f9d8 rbp=ffff85856460fa60
+ r8=00000062366ff108  r9=0000000000000000 r10=fffff8037d2f4c90
+r11=0000000000527e20 r12=0000000000000000 r13=00007ff689c02208
+r14=0000000000000001 r15=0000000000000001
+iopl=0         nv up ei pl zr na po nc
+cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246
+kd> .reload /user
+ # Child-SP          RetAddr               Call Site
+00 ffff8585`6460f9d8 fffff803`7d2f4c90     nt!NtShutdownSystem
+01 ffff8585`6460f9e0 00007ffd`f7a12654     nt!KiSystemServiceCopyEnd+0x25
+02 00000062`366ff208 00007ff6`89bc3905     wininit!InitiatePanicSystemShutdown+0x245
+03 00000062`366ff210 00000000`00000000     wininit!SystemProcessDeathWorker+0x1a0
+THREAD ffffb486bf726080  Cid 0284.0358  Teb: 000000623618b000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Owning Process            ffffb486bf6d8080       Image:         wininit.exe
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffffb486bf6d8080
+    Image: wininit.exe
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffff8585`6460f9d8 fffff803`7d2f4c90     nt!PspExitProcess+0x1a2
+01 ffff8585`6460fa00 fffff803`7d2f4d10     nt!NtTerminateProcess+0x45
+02 ffff8585`6460fa28 00007ff6`89b81234     nt!KiSystemServiceCopyEnd+0x25
+03 00000062`366ff208 00000000`00000000     ntdll!NtTerminateProcess+0x14
+THREAD ffffb486bf726080  Cid 0284.0358  Teb: 000000623618b000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Owning Process            ffffb486bf6d8080       Image:         wininit.exe
+PROCESS ffffb486bf6d8080
+    SessionId: 0  Cid: 0284    Peb: 6236178000  ParentCid: 0274
+    DirBase: 111ab7000  ObjectTable: ffffc88ccd8af340  HandleCount: 102.
+    Image: wininit.exe
+Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+    }
+
+    AfterAll {
+        foreach ($p in $script:r27MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r27Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'writes the init script with the exit user-mode reload and no trap read (round 27)' {
+        Write-CleanKdInitScript -InitScriptPath $script:r27KdInit
+        $lines = Get-Content -LiteralPath $script:r27KdInit
+        $lines.Count | Should -Be 12
+        $lines[0] | Should -Be '.echo *** KD-INIT START ***'
+        $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
+        # Round 27: no `.trap` anywhere -- the round 26 log
+        # falsified the trap-frame read (registers zeroed, `du`
+        # mis-parsed, rdi already 0). The shutdown command ends
+        # at `!process 0 0; g` and the panic strings stay
+        # uncollected from this hit.
+        $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; g"$'
+        $lines[2] | Should -Not -Match '\.trap'
+        $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        $lines[3] | Should -Match 'HALPPOWERWRITERESETCOMMAND HIT'
+        # Round 27: the exit command runs `.reload /user; k`
+        # after the first `k` -- the same mechanism round 24
+        # proved at the shutdown hit -- so the user-mode frames
+        # resolve live to the lsass-internal caller instead of
+        # stopping at bare addresses (round 26).
+        $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
+        $lines[5] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
+        $lines[6] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[6] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $lines[7] | Should -Be 'ld wininit'
+        $lines[8] | Should -Be 'bl'
+        $lines[9] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[10] | Should -Be 'g'
+        $lines[11] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        ($lines -join "`n") | Should -Not -Match '\.trap'
+        # No `.if` anywhere: a breakpoint command that fails to parse
+        # would swallow `g` and freeze the guest at the breakpoint.
+        ($lines -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'names the lsass-internal caller of the exit from the second k (round 27)' {
+        # The acceptance case: the exit block's second `k` (after
+        # `.reload /user`) resolves the user-mode frames, so the
+        # stack names lsass!wmain -- the function that exits with
+        # the init status via ExitProcess -- above
+        # ntdll!RtlExitUserProcess+0xb8 and
+        # KERNEL32!ExitProcess. The killer is lsass itself
+        # (self-termination, not a kill from wininit).
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r27KdLogLsassExit -Transport 'kdnet'
+        $parsed.ProcessExitHit | Should -BeTrue
+        $parsed.ProcessExitImages.Count | Should -Be 2
+        $parsed.ProcessExitImages[0] | Should -Be 'lsass.exe'
+        $parsed.ProcessExitImages[1] | Should -Be 'wininit.exe'
+        $parsed.ProcessExitKillers.Count | Should -Be 2
+        $parsed.ProcessExitKillers[0] | Should -Be 'lsass.exe'
+        $parsed.ProcessExitKillers[1] | Should -Be 'wininit.exe'
+        $parsed.ProcessExitStacks.Count | Should -Be 2
+        $parsed.ProcessExitStacks[0] | Should -Match 'nt!PspExitProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'nt!NtTerminateProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'ntdll!NtTerminateProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'ntdll!RtlExitUserProcess\+0xb8'
+        $parsed.ProcessExitStacks[0] | Should -Match 'KERNEL32!ExitProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'lsass!wmain'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+        $parsed.DeadProcessKiller | Should -Be 'lsass.exe'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.PanicCallerResolved | Should -BeTrue
+    }
+
+    It 'leaves the shutdown strings empty when the command runs no trap read (round 27)' {
+        # No `.trap` block anywhere in this log (the round 27
+        # command never issues it), so the ShutdownStrings scan
+        # has nothing to anchor on -- the strings stay empty,
+        # never guessed, while the shutdown itself is still
+        # captured.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r27KdLogLsassExit -Transport 'kdnet'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.PanicShutdownHit | Should -BeFalse
+        $parsed.ShutdownStrings.Count | Should -Be 0
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.PanicCallerResolved | Should -BeTrue
+    }
+
+    It 'mock process exit then shutdown: exit user-mode frames wire through (round 27)' {
+        # Same -processexit shape as round 26, now with the round
+        # 27 command: each exit block runs the second `k` after
+        # `.reload /user`, and the shutdown block has no `.trap`
+        # read. The parser must name csrss.exe (not wininit.exe)
+        # as the dead process, with csrss.exe as its killer, the
+        # resolved user-mode exit frames, and empty shutdown
+        # strings.
+        $log = Join-Path $script:r27Work 'micpe-kd-processexit.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r27KdInit | Out-Null
+        $proc = Start-R27MockKd -KdLogPath $log -InitPath $script:r27KdInit -ExtraArgs @('-bonc', '-processexit')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r27KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $state['BuIssued'] | Should -BeTrue
+        $content = Get-Content -LiteralPath $log -Raw
+        $content | Should -Match 'PROCESS EXIT'
+        $content | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $content | Should -Not -Match '\.trap @rsp'
+        $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
+        $parsed.ProcessExitHit | Should -BeTrue
+        $parsed.DeadProcess | Should -Be 'csrss.exe'
+        $parsed.DeadProcessKiller | Should -Be 'csrss.exe'
+        $parsed.ProcessExitKillers[0] | Should -Be 'csrss.exe'
+        $parsed.ProcessExitStacks[0] | Should -Match 'nt!NtTerminateProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'ntdll!NtTerminateProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'ntdll!RtlExitUserProcess'
+        $parsed.ProcessExitStacks[0] | Should -Match 'KERNEL32!ExitProcess'
+        $parsed.ShutdownStrings.Count | Should -Be 0
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.PanicCallerResolved | Should -BeTrue
+    }
+
+    It 'wires the lsass symbol pre-stage into the session like wininit (round 27)' {
+        # Source-level wiring (execution needs a Windows host with
+        # symchk + wimlib): the lsass pre-stage functions exist
+        # with the same shape as the round 22 wininit pre-stage,
+        # the session calls it right after the wininit pre-stage
+        # into the same cache, and the summary file gets a round
+        # 27 lsass section.
+        $script:r27Verify | Should -Match 'Invoke-CleanLsassSymbolPrestage'
+        $script:r27Verify | Should -Match 'Get-CleanCachedLsassPdb'
+        $script:r27Verify | Should -Match 'Test-CleanLsassSymbolCache'
+        $script:r27Verify | Should -Match 'Expand-CleanLsassFromWim'
+        $script:r27Verify | Should -Match 'lsass\.exe'
+        $script:r27Verify | Should -Match 'lsassPrestageResult'
+        $script:r27Verify | Should -Match 'kd-symbol-prestage-lsass'
+        $script:r27Verify | Should -Match 'lsass symbol pre-stage \(round 27\)'
     }
 }

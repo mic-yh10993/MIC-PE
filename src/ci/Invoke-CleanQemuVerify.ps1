@@ -2044,36 +2044,63 @@ function Write-CleanKdInitScript {
     # `k` stack alone does not name the process), before
     # `!process @rdx 0` names the exiting process. Round 25
     # named the dead process (lsass.exe) but not its killer.
-    # (2) The NtShutdownSystem command now reads the panic
-    # strings off the trap frame: `.trap @rsp+8` sets the
-    # register context to the trap frame (rsp+8 at the hit,
-    # verified exactly +8 in the round 24 AND round 25 logs),
-    # then `du poi(@rdi+8)` / `du poi(@rsi+8)` read the two
-    # PUNICODE_STRING Buffers (wininit.exe disassembly: the
-    # panic function saves rcx->rdi, rdx->rsi at entry and never
-    # overwrites them before the NtShutdownSystem call, and the
-    # ntdll syscall stub touches only r10/rax). Microsoft Learn
-    # (.trap): kernel mode only, "sets the register context",
-    # and the context persists until the target executes -- the
-    # trailing `g` clears it and resumes. A `du` on a NULL /
-    # unreadable pointer only prints an error line and never
-    # swallows `g` (the panic function tolerates a NULL first
-    # argument). This replaces the deferred panic breakpoint's
-    # `du` read (four rounds, never bound) with the same two
-    # strings read at the breakpoint that DOES fire. The LSA
-    # Security Packages value is deliberately NOT fixed this
-    # round: the lsasrv.dll disassembly shows LoadParameters
-    # falls back to its hardcoded default table and returns
-    # STATUS_SUCCESS for the `""` value, and LoadPackages skips
-    # per-entry load failures (the reference itself boots with
-    # pku2u.dll / cloudap.dll missing) -- the hypothesis is
-    # weakened, not confirmed, so no .reg change is made on it.
+    # (2) [Round 26, removed in round 27 -- see below] The
+    # NtShutdownSystem command read the panic strings off the
+    # trap frame: `.trap @rsp+8` sets the register context to the
+    # trap frame (rsp+8 at the hit, verified exactly +8 in the
+    # round 24 AND round 25 logs), then `du poi(@rdi+8)` /
+    # `du poi(@rsi+8)` read the two PUNICODE_STRING Buffers
+    # (wininit.exe disassembly: the panic function saves rcx->rdi,
+    # rdx->rsi at entry and never overwrites them before the
+    # NtShutdownSystem call, and the ntdll syscall stub touches
+    # only r10/rax). Microsoft Learn (.trap): kernel mode only,
+    # "sets the register context", and the context persists until
+    # the target executes -- the trailing `g` clears it and
+    # resumes. A `du` on a NULL / unreadable pointer only prints
+    # an error line and never swallows `g` (the panic function
+    # tolerates a NULL first argument). This replaces the deferred
+    # panic breakpoint's `du` read (four rounds, never bound)
+    # with the same two strings read at the breakpoint that DOES
+    # fire.
+    # Round 27: the (2) wiring above is REMOVED -- the round 26
+    # log falsified it (r27-diag/mechanism-note.md). `.trap
+    # @rsp+8` prints `NOTE: The trap frame does not contain all
+    # registers` and zeroes the registers, the following `du`
+    # was mis-parsed as part of the trap-frame address expression
+    # (`Memory access error`), and rdi was already 0 at the hit
+    # (the first PUNICODE_STRING is NULL). No replacement read is
+    # added: no alternative was verified, so the panic strings
+    # stay uncollected from the shutdown hit and the parser's
+    # ShutdownStrings scan only fires when a `.trap` block
+    # actually appears in a log. The LSA Security Packages value
+    # is deliberately NOT fixed this round: the lsasrv.dll
+    # disassembly shows LoadParameters falls back to its hardcoded
+    # default table and returns STATUS_SUCCESS for the `""` value,
+    # and LoadPackages skips per-entry load failures (the
+    # reference itself boots with pku2u.dll / cloudap.dll
+    # missing) -- the hypothesis is weakened, not confirmed, so
+    # no .reg change is made on it.
+    # Round 27: the PspExitProcess command now runs `.reload
+    # /user; k` after the first `k`, the same mechanism round 24
+    # proved at the shutdown hit. Round 26 showed lsass exits by
+    # calling ExitProcess(0xC0000001) -- the offline resolution
+    # (ntdll.pdb, r27-diag/mechanism-note.md) names the two
+    # user-mode frames ntdll!RtlExitUserProcess+0xb8 and
+    # ntdll!NtTerminateProcess+0x14 -- but the frame above
+    # RtlExitUserProcess was lost (the walk stopped at the
+    # garbage return address 0xC0000001 with no user symbols
+    # loaded). The second `k` at the exit hit resolves the
+    # lsass-internal caller (which wmain init sub-call returned
+    # STATUS_UNSUCCESSFUL). lsass.pdb is pre-staged into the same
+    # cache before the session (Invoke-CleanLsassSymbolPrestage,
+    # same shape as the round 22 wininit pre-stage) so the reload
+    # does not stall on a live msdl download.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
-        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; .trap @rsp+8; du poi(@rdi+8); du poi(@rsi+8); g"'
+        'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; !thread; !process @rdx 0; g"'
+        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
         'ld wininit'
@@ -2320,6 +2347,42 @@ function Test-CleanWininitSymbolCache {
     return ($null -ne (Get-CleanCachedWininitPdb -CacheDir $CacheDir))
 }
 
+function Get-CleanCachedLsassPdb {
+    # Round 27: returns the lsass PDB already in the local symbol
+    # cache, or $null. Same shape as Get-CleanCachedWininitPdb
+    # (round 22): symchk stores lsass.pdb under a GUID-named
+    # subfolder of lsass.pdb -- the offline resolution found GUID
+    # 7BEED7B9-FDFA-544C-0B45-5A46ADE3DB4C age 1 for this build's
+    # lsass.exe -- so the search is recursive; a flat copy beside
+    # the cache root (the pre-stage fallback, see
+    # Invoke-CleanLsassSymbolPrestage) is found the same way.
+    # Pure lookup, never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $CacheDir
+    )
+    if (-not (Test-Path -LiteralPath $CacheDir -PathType Container)) { return $null }
+    $pdb = Get-ChildItem -LiteralPath $CacheDir -Filter 'lsass.pdb' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $pdb) { return $pdb }
+    return $null
+}
+
+function Test-CleanLsassSymbolCache {
+    # Round 27: $true when the local symbol cache already holds
+    # lsass.pdb (symchk stores it under a GUID-named subfolder of
+    # lsass.pdb, so the check is recursive -- see
+    # Get-CleanCachedLsassPdb). Same shape as
+    # Test-CleanWininitSymbolCache (round 22). Pure predicate,
+    # never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $CacheDir
+    )
+    return ($null -ne (Get-CleanCachedLsassPdb -CacheDir $CacheDir))
+}
+
 function Expand-CleanNtoskrnlFromWim {
     # Round 30: extracts \Windows\System32\ntoskrnl.exe from the
     # built boot.wim into $DestDir via wimlib-imagex and returns the
@@ -2422,6 +2485,60 @@ function Expand-CleanWininitFromWim {
     $wininit = Join-Path $DestDir 'wininit.exe'
     if (Test-Path -LiteralPath $wininit -PathType Leaf) { return $wininit }
     Write-Host ('wininit symbol pre-stage: wimlib-imagex exited 0 but no wininit.exe appeared in {0}' -f $DestDir)
+    return $null
+}
+
+function Expand-CleanLsassFromWim {
+    # Round 27: extracts \Windows\System32\lsass.exe from the
+    # built boot.wim into $DestDir via wimlib-imagex and returns
+    # the extracted path, or $null when wimlib is missing, the WIM
+    # is missing, or the extract fails. Same shape as
+    # Expand-CleanWininitFromWim (round 22). Never throws -- the
+    # caller logs the reason and continues without pre-staged
+    # lsass symbols (the exit stack's user-mode frames then stay
+    # unresolved and the round keeps the round 26 behaviour).
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $BootWimPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $WimlibPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $DestDir,
+
+        [int] $TimeoutSec = 60
+    )
+    if (-not (Test-Path -LiteralPath $BootWimPath -PathType Leaf)) {
+        Write-Host ('lsass symbol pre-stage: boot.wim not found at {0}' -f $BootWimPath)
+        return $null
+    }
+    if (-not (Test-Path -LiteralPath $WimlibPath -PathType Leaf)) {
+        Write-Host ('lsass symbol pre-stage: wimlib-imagex not found at {0}' -f $WimlibPath)
+        return $null
+    }
+    if (-not (Test-Path -LiteralPath $DestDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+    }
+    $outFile = Join-Path $DestDir 'wimlib-extract.out'
+    $errFile = Join-Path $DestDir 'wimlib-extract.err'
+    try {
+        $proc = Invoke-CleanProcessToFile -FilePath $WimlibPath `
+            -ArgumentList @('extract', $BootWimPath, '1', '\Windows\System32\lsass.exe', ('--dest-dir={0}' -f $DestDir)) `
+            -OutFile $outFile -ErrFile $errFile -TimeoutSec $TimeoutSec
+        if ($proc.ExitCode -ne 0) {
+            Write-Host ('lsass symbol pre-stage: wimlib-imagex extract exited {0} (see {1})' -f $proc.ExitCode, $errFile)
+            return $null
+        }
+    }
+    catch {
+        Write-Host ('lsass symbol pre-stage: wimlib-imagex extract failed: {0}' -f $_.Exception.Message)
+        return $null
+    }
+    $lsass = Join-Path $DestDir 'lsass.exe'
+    if (Test-Path -LiteralPath $lsass -PathType Leaf) { return $lsass }
+    Write-Host ('lsass symbol pre-stage: wimlib-imagex exited 0 but no lsass.exe appeared in {0}' -f $DestDir)
     return $null
 }
 
@@ -2727,6 +2844,169 @@ function Invoke-CleanWininitSymbolPrestage {
         # holds the PDB. Best-effort cleanup, never throws.
         try {
             $extractDir = Join-Path $WorkDir 'kd-symbol-prestage-wininit'
+            if (Test-Path -LiteralPath $extractDir -PathType Container) {
+                Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        catch {}
+    }
+}
+
+function Invoke-CleanLsassSymbolPrestage {
+    # Round 27: warms the SAME local symbol cache with lsass.pdb
+    # BEFORE the KD session starts, so the `.reload /user; k` at
+    # the PspExitProcess hit resolves the lsass-internal caller
+    # from disk instead of stalling on a live msdl download.
+    # Same shape as Invoke-CleanWininitSymbolPrestage (round 22):
+    # (1) skip when already cached; (2) extract lsass.exe from
+    # boot.wim; (3) symchk /v it against the SRV* store; (4)
+    # verify the PDB landed in the cache -- or, failing that, copy
+    # a lsass.pdb that turned up beside the extracted binary
+    # into the cache (same fallback as wininit). The offline
+    # resolution (lsass.pdb GUID 7BEED7B9-FDFA-544C-0B45-
+    # 5A46ADE3DB4C age 1, from the Microsoft Symbol Server) is
+    # what named the round 26 exit frames
+    # (ntdll!RtlExitUserProcess+0xb8, ntdll!NtTerminateProcess
+    # +0x14), and the same PDB must be in the cache for the live
+    # session to name the frame above them. Best-effort: any step
+    # may fail and the run continues with the round 26 behaviour;
+    # the summary section is APPENDED to the same
+    # micpe-symbol-prestage.txt the kernel and wininit
+    # pre-stages write, so the check round sees all three
+    # outcomes. Returns @{ Success; Reason; PdbPath; CacheDir;
+    # SummaryPath }. Never throws.
+    [CmdletBinding()]
+    param(
+        [string] $BootWimPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $WorkDir,
+
+        [string] $SymchkPath,
+
+        [string] $WimlibPath,
+
+        [int] $TimeoutSec = 120
+    )
+    $cacheDir = Join-Path $WorkDir 'kd-symbols'
+    $summaryPath = Join-Path $WorkDir 'micpe-symbol-prestage.txt'
+    $finish = {
+        param($success, $reason, $pdbPath, $details)
+        $summary = [System.Collections.Generic.List[string]]::new()
+        $summary.Add('=== lsass symbol pre-stage (round 27) ===')
+        $summary.Add(('lsass outcome: {0}' -f $(if ($success) { 'cached' } else { 'not cached' })))
+        $summary.Add(('lsass reason: {0}' -f $reason))
+        $summary.Add(('lsass cache: {0}' -f $cacheDir))
+        $summary.Add(('lsass pdb: {0}' -f $(if ($pdbPath) { $pdbPath } else { 'none' })))
+        if ($null -ne $details -and $details.Count -gt 0) {
+            $summary.Add('--- lsass symchk diagnostics (round 27) ---')
+            foreach ($d in $details) { $summary.Add($d) }
+        }
+        $summary | Add-Content -LiteralPath $summaryPath -Encoding ASCII
+        return [pscustomobject]@{
+            Success = $success; Reason = $reason; PdbPath = $pdbPath
+            CacheDir = $cacheDir; SummaryPath = $summaryPath
+        }
+    }
+    try {
+        if (Test-CleanLsassSymbolCache -CacheDir $cacheDir) {
+            $pdb = Get-CleanCachedLsassPdb -CacheDir $cacheDir
+            $pdbPath = if ($pdb) { $pdb.FullName } else { $null }
+            return (& $finish $true 'lsass PDB already in the local cache (no download needed)' $pdbPath)
+        }
+        if (-not $BootWimPath -or -not (Test-Path -LiteralPath $BootWimPath -PathType Leaf)) {
+            return (& $finish $false 'no boot.wim path (pre-stage skipped; the exit stack keeps the round 26 behaviour)' $null)
+        }
+        $symchk = $SymchkPath
+        if (-not $symchk) {
+            $cdb = Get-CleanCdbPath
+            $symchk = Get-CleanSymchkPath -CdbPath $cdb
+        }
+        if (-not $symchk) {
+            return (& $finish $false 'symchk.exe not found (no Windows SDK Debuggers next to cdb.exe)' $null)
+        }
+        $wimlib = $WimlibPath
+        if (-not $wimlib) { $wimlib = Get-CleanWimlibPath }
+        if (-not $wimlib) {
+            return (& $finish $false 'wimlib-imagex not found (cannot extract lsass.exe from boot.wim)' $null)
+        }
+        $extractDir = Join-Path $WorkDir 'kd-symbol-prestage-lsass'
+        $lsass = Expand-CleanLsassFromWim -BootWimPath $BootWimPath -WimlibPath $wimlib -DestDir $extractDir -TimeoutSec 60
+        if (-not $lsass) {
+            return (& $finish $false 'could not extract lsass.exe from boot.wim (see wimlib-extract.err in kd-symbol-prestage-lsass)' $null)
+        }
+        $lsassBytes = (Get-Item -LiteralPath $lsass -ErrorAction SilentlyContinue).Length
+        $symPath = ('SRV*{0}*https://msdl.microsoft.com/download/symbols' -f $cacheDir)
+        $outFile = Join-Path $WorkDir 'micpe-symbol-prestage-lsass-symchk.out'
+        $errFile = Join-Path $WorkDir 'micpe-symbol-prestage-lsass-symchk.err'
+        $proc = $null
+        try {
+            $proc = Invoke-CleanProcessToFile -FilePath $symchk `
+                -ArgumentList @('/v', $lsass, '/s', $symPath) `
+                -OutFile $outFile -ErrFile $errFile -TimeoutSec $TimeoutSec
+        }
+        catch {
+            return (& $finish $false ('symchk failed to run (timeout {0} s or launch error: {1})' -f $TimeoutSec, $_.Exception.Message) $null)
+        }
+        $symchkDetails = [System.Collections.Generic.List[string]]::new()
+        $symchkDetails.Add(('symchk command: {0} /v {1} /s {2}' -f $symchk, $lsass, $symPath))
+        $symchkDetails.Add(('symchk exit code: {0}' -f $proc.ExitCode))
+        $symchkDetails.Add(('lsass.exe bytes: {0}' -f $(if ($null -ne $lsassBytes) { $lsassBytes } else { 'unknown' })))
+        $outTail = @()
+        if (Test-Path -LiteralPath $outFile) { $outTail = @(Get-Content -LiteralPath $outFile -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 30) }
+        $symchkDetails.Add(('symchk stdout (last {0} non-empty lines):' -f $outTail.Count))
+        if ($outTail.Count -gt 0) { foreach ($t in $outTail) { $symchkDetails.Add(('  {0}' -f $t)) } } else { $symchkDetails.Add('  (empty)') }
+        $errTail = @()
+        if (Test-Path -LiteralPath $errFile) { $errTail = @(Get-Content -LiteralPath $errFile -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 30) }
+        $symchkDetails.Add(('symchk stderr (last {0} non-empty lines):' -f $errTail.Count))
+        if ($errTail.Count -gt 0) { foreach ($t in $errTail) { $symchkDetails.Add(('  {0}' -f $t)) } } else { $symchkDetails.Add('  (empty)') }
+        if ($proc.ExitCode -ne 0) {
+            return (& $finish $false ('symchk exited {0} (see micpe-symbol-prestage-lsass-symchk.err)' -f $proc.ExitCode) $null $symchkDetails)
+        }
+        if (Test-CleanLsassSymbolCache -CacheDir $cacheDir) {
+            $pdb = Get-CleanCachedLsassPdb -CacheDir $cacheDir
+            $pdbPath = if ($pdb) { $pdb.FullName } else { $null }
+            return (& $finish $true 'symchk fetched lsass.pdb into the local cache (the KD session will not download it live)' $pdbPath $symchkDetails)
+        }
+        # symchk exited 0 but the cache is still cold: a PDB beside
+        # the input binary (not in the store) is the only other
+        # place it can be. Copy it into the cache so the warm-check
+        # -- and a second pre-stage call -- see it; KD's own lookup
+        # still needs the GUID subfolder, so this is a fallback,
+        # not a substitute for a real store download.
+        $besideExe = Join-Path (Split-Path $lsass -Parent) 'lsass.pdb'
+        if (Test-Path -LiteralPath $besideExe -PathType Leaf) {
+            try {
+                $flatDir = Join-Path $cacheDir 'lsass.pdb'
+                if (-not (Test-Path -LiteralPath $flatDir -PathType Container)) {
+                    New-Item -ItemType Directory -Path $flatDir -Force | Out-Null
+                }
+                Copy-Item -LiteralPath $besideExe -Destination (Join-Path $flatDir 'lsass.pdb') -Force
+                $symchkDetails.Add(('lsass.pdb copied from beside the binary into the cache (flat copy, no GUID subfolder): {0}' -f $besideExe))
+            }
+            catch {
+                $symchkDetails.Add(('lsass.pdb copy into the cache failed: {0}' -f $_.Exception.Message))
+            }
+        }
+        if (Test-CleanLsassSymbolCache -CacheDir $cacheDir) {
+            $pdb = Get-CleanCachedLsassPdb -CacheDir $cacheDir
+            $pdbPath = if ($pdb) { $pdb.FullName } else { $null }
+            return (& $finish $true 'lsass.pdb found beside the binary and copied into the local cache' $pdbPath $symchkDetails)
+        }
+        return (& $finish $false 'symchk exited 0 but no lsass.pdb appeared in the cache' $null $symchkDetails)
+    }
+    catch {
+        try { return (& $finish $false ('pre-stage aborted: {0}' -f $_.Exception.Message) $null) } catch {}
+        return [pscustomobject]@{
+            Success = $false; Reason = ('pre-stage aborted: {0}' -f $_.Exception.Message); PdbPath = $null
+            CacheDir = $cacheDir; SummaryPath = $summaryPath
+        }
+    }
+    finally {
+        # The extracted lsass.exe is a scratch copy; the cache
+        # holds the PDB. Best-effort cleanup, never throws.
+        try {
+            $extractDir = Join-Path $WorkDir 'kd-symbol-prestage-lsass'
             if (Test-Path -LiteralPath $extractDir -PathType Container) {
                 Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
             }
@@ -4547,6 +4827,7 @@ $qemuArgs = Get-CleanQemuArgList -IsoPath $IsoPath -OvmfPath $OvmfPath -VarsPath
 $symbolPrestageSummary = Join-Path $WorkDir 'micpe-symbol-prestage.txt'
 $script:symbolPrestageResult = $null
 $script:wininitPrestageResult = $null
+$script:lsassPrestageResult = $null
 if (-not $NoKdSession) {
     try {
         $script:symbolPrestageResult = Invoke-CleanSymbolPrestage -BootWimPath $BootWimPath -WorkDir $WorkDir -TimeoutSec 120
@@ -4572,6 +4853,22 @@ if (-not $NoKdSession) {
     catch {
         Write-Host "!!! wininit symbol pre-stage failed (diagnostic only, continuing without wininit symbols): $($_.Exception.Message)"
         $script:wininitPrestageResult = $null
+    }
+    # Round 27: warm lsass.pdb into the SAME cache, in the same
+    # try block, so the `.reload /user; k` at the PspExitProcess
+    # hit resolves the lsass-internal caller. Best-effort like
+    # the wininit pre-stage: a failed fetch only means the exit
+    # stack's user-mode frames stay unresolved and the round
+    # keeps the round 26 behaviour.
+    try {
+        $script:lsassPrestageResult = Invoke-CleanLsassSymbolPrestage -BootWimPath $BootWimPath -WorkDir $WorkDir -TimeoutSec 120
+        if ($null -ne $script:lsassPrestageResult) {
+            Write-Host ('lsass symbol pre-stage: {0}' -f $script:lsassPrestageResult.Reason)
+        }
+    }
+    catch {
+        Write-Host "!!! lsass symbol pre-stage failed (diagnostic only, continuing without lsass symbols): $($_.Exception.Message)"
+        $script:lsassPrestageResult = $null
     }
 }
 
