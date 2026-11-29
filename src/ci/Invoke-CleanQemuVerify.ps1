@@ -3860,7 +3860,8 @@ function ConvertFrom-CleanKdLog {
     # belong to the shutdown itself, not the trigger. With no
     # shutdown hit, the last exit overall is the dead process;
     # with no exits at all it stays empty, never guessed. The
-    # scan window (20 lines) and the break on the next `***`
+    # scan window (100 lines since round 28; see below) and the
+    # break on the next `***`
     # marker keep a shutdown dump's own `Image:` lines out of the
     # exit list -- those live inside a HIT block, behind a marker.
     # Round 25: the scan takes ONLY the exit block's own `Image:`
@@ -3887,6 +3888,17 @@ function ConvertFrom-CleanKdLog {
             # lines to fit them. The break conditions are
             # unchanged: a block with no `Image:` line of its own
             # (TYPE mismatch, fallback dump) contributes nothing.
+            # Round 28: the round 27 exit command runs a SECOND
+            # `k` after `.reload /user`, which stretches each
+            # block further -- the real round 27 log has
+            # marker-to-Image distances 47/43/47/61/52 lines, so
+            # the 61-line smss cleanup block and the 52-line
+            # lsass block both fell past the 50-line window and
+            # the verdict named smss.exe instead of lsass.exe
+            # (round 27 verdict bug). The window grows 50 -> 100
+            # lines: it is only a runaway-scan guard (the true
+            # block end is the next `***` marker / dump header /
+            # TYPE mismatch), and the longest real block is 61.
             # The `k` frame regex takes the last column (a symbol
             # like nt!NtTerminateProcess+0x45 or a bare user-mode
             # address); the header line (` # Child-SP ...`) starts
@@ -3895,7 +3907,7 @@ function ConvertFrom-CleanKdLog {
             # number followed by two address columns.
             $stack = [System.Collections.Generic.List[string]]::new()
             $killer = $null
-            for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 50; $j++) {
+            for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 100; $j++) {
                 if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
                 if ($lines[$j] -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*\s*$') { break }
                 if ($lines[$j] -match 'TYPE mismatch for process object') { break }

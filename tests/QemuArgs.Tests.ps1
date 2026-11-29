@@ -6405,6 +6405,317 @@ PROCESS ffffb486bf6d8080
     Image: wininit.exe
 Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all symbol tables.
 '@
+    # Round 28 regression fixture: the real round 27 log shape.
+    # Five PROCESS EXIT blocks, marker-to-Image distances
+    # 47/43/47/61/52 lines, then the NTSHUTDOWNSYSTEM HIT.
+    # Copied verbatim from round42-r27/micpe-kd.log lines 82-340
+    # (exit blocks) + 342-378 (shutdown hit through !thread).
+    $script:r27KdLogLongExitBlocks = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 18:32:27.000 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+*** KD-INIT BU ISSUED ***
+refs.sys loaded.
+refs.sys loaded.
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`0969f858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`0969f860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`0969f960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`0969f9e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000e0`0b75f6f8 00007ff7`4c601b7c     0x00007ffb`c8f2f384
+05 000000e0`0b75f700 00000000`00000098     0x00007ff7`4c601b7c
+06 000000e0`0b75f708 00000000`000000f8     0x98
+07 000000e0`0b75f710 00000000`00000000     0xf8
+Loading User Symbols
+..
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`0969f858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`0969f860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`0969f960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`0969f9e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000e0`0b75f6f8 00007ff7`4c601b7c     ntdll!NtTerminateProcess+0x14
+05 000000e0`0b75f700 00007ff7`4c601896     smss!NtProcessStartupW_AfterSecurityCookieInitialized+0x2dc
+06 000000e0`0b75f780 00007ffb`c8eedfc5     smss!NtProcessStartupW+0x16
+07 000000e0`0b75f7b0 00000000`00000000     ntdll!RtlUserThreadStart+0x35
+THREAD ffff8706f6d49080  Cid 0224.0228  Teb: 0000000000000000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+DeviceMap                 ffffa70729207210
+Owning Process            ffff8706f6d9f080       Image:         smss.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      3747           Ticks: 1 (0:00:00:00.015)
+Context Switch Count      11             IdealProcessor: 1             
+UserTime                  00:00:00.000
+KernelTime                00:00:07.250
+Win32 Start Address smss!NtProcessStartupW (0x00007ff74c601880)
+Stack Init ffffd8000969fb70 Current ffffd8000969efd0
+Base ffffd800096a0000 Limit ffffd80009699000 Call 0000000000000000
+Priority 9  BasePriority 8  IoPriority 2  PagePriority 5
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+ffffd800`0969f858 fffff804`364a9695     : ffff8706`f6d49508 ffff8706`f6d49508 ffff8706`f6d9f080 00000000`00000000 : nt!PspExitProcess
+ffffd800`0969f860 fffff804`3649d4e2     : 00000000`00000000 ffff8706`f6d9f001 ffff8706`f6d490f4 000000e0`0b803000 : nt!PspExitThread+0x5ed
+ffffd800`0969f960 fffff804`3623dce5     : 000000e0`00000224 ffff8706`f6d49080 ffff8706`f6d9f080 ffff8706`f6d59080 : nt!NtTerminateProcess+0xf2
+ffffd800`0969f9e0 00007ffb`c8f2f384     : 00007ff7`4c601b7c 00000000`00000098 00000000`000000f8 00000000`00000000 : nt!KiSystemServiceCopyEnd+0x25 (TrapFrame @ ffffd800`0969f9e0)
+000000e0`0b75f6f8 00007ff7`4c601b7c     : 00000000`00000098 00000000`000000f8 00000000`00000000 00000000`00000000 : ntdll!NtTerminateProcess+0x14
+000000e0`0b75f700 00007ff7`4c601896     : 00000000`00000003 00000000`00000000 0000027e`3cc04710 00000000`00000000 : smss!NtProcessStartupW_AfterSecurityCookieInitialized+0x2dc
+000000e0`0b75f780 00007ffb`c8eedfc5     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : smss!NtProcessStartupW+0x16
+000000e0`0b75f7b0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x35
+
+PROCESS ffff8706f6d9f080
+    SessionId: 0  Cid: 0224    Peb: e00b802000  ParentCid: 01a8
+    DirBase: 1167f8000  ObjectTable: ffffa70729e18340  HandleCount:  38.
+    Image: smss.exe
+
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`090fa758 fffff804`3649929b     nt!PspExitProcess
+01 ffffd800`090fa760 fffff804`364e08de     nt!PspProcessDelete+0x14b
+02 ffffd800`090fa800 fffff804`365bd614     nt!ObpRemoveObjectRoutine+0x7e
+03 ffffd800`090fa860 fffff804`360188a5     nt!ObpProcessRemoveObjectQueue+0x204
+04 ffffd800`090fa900 fffff804`3600f4a7     nt!ExpWorkerThread+0x155
+05 ffffd800`090faaf0 fffff804`3622de84     nt!PspSystemThreadStartup+0x57
+06 ffffd800`090fab40 00000000`00000000     nt!KiStartSystemThread+0x34
+Loading User Symbols
+PEB is paged out (Peb.Ldr = 000000e0`0b802018).  Type ".hh dbgerr001" for details
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`090fa758 fffff804`3649929b     nt!PspExitProcess
+01 ffffd800`090fa760 fffff804`364e08de     nt!PspProcessDelete+0x14b
+02 ffffd800`090fa800 fffff804`365bd614     nt!ObpRemoveObjectRoutine+0x7e
+03 ffffd800`090fa860 fffff804`360188a5     nt!ObpProcessRemoveObjectQueue+0x204
+04 ffffd800`090fa900 fffff804`3600f4a7     nt!ExpWorkerThread+0x155
+05 ffffd800`090faaf0 fffff804`3622de84     nt!PspSystemThreadStartup+0x57
+06 ffffd800`090fab40 00000000`00000000     nt!KiStartSystemThread+0x34
+THREAD ffff8706f492d040  Cid 0004.0060  Teb: 0000000000000000 Win32Thread: 0000000000000000 RUNNING on processor 1
+Not impersonating
+Owning Process            ffff8706f48f6040       Image:         System
+Attached Process          ffff8706f6d9f080       Image:         smss.exe
+Wait Start TickCount      3750           Ticks: 0
+Context Switch Count      46             IdealProcessor: 0             
+UserTime                  00:00:00.000
+KernelTime                00:00:00.062
+Win32 Start Address nt!ExpWorkerThread (0xfffff80436018750)
+Stack Init ffffd800090fab70 Current ffffd800090fa4f0
+Base ffffd800090fb000 Limit ffffd800090f4000 Call 0000000000000000
+Priority 13  BasePriority 13  IoPriority 2  PagePriority 5
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+ffffd800`090fa758 fffff804`3649929b     : 00000012`a05f2000 00000000`00000000 ffff8706`f6d9f080 00000000`00000000 : nt!PspExitProcess
+ffffd800`090fa760 fffff804`364e08de     : ffff8706`f6d9f080 ffff8706`f6d9f050 ffffd800`090faa00 ffffd800`090faa00 : nt!PspProcessDelete+0x14b
+ffffd800`090fa800 fffff804`365bd614     : 00000000`00000000 ffff8706`f6d9f050 ffffd800`090faa00 ffff8706`f48a0c50 : nt!ObpRemoveObjectRoutine+0x7e
+ffffd800`090fa860 fffff804`360188a5     : ffff8706`f492d040 ffffd800`090faa00 ffff8706`f48a0c50 fffff804`00000000 : nt!ObpProcessRemoveObjectQueue+0x204
+ffffd800`090fa900 fffff804`3600f4a7     : ffff8706`f492d040 00000000`0000337d ffff8706`f492d040 fffff804`36018750 : nt!ExpWorkerThread+0x155
+ffffd800`090faaf0 fffff804`3622de84     : ffffc800`2c5e9180 ffff8706`f492d040 fffff804`3600f450 756d6571`2f737463 : nt!PspSystemThreadStartup+0x57
+ffffd800`090fab40 00000000`00000000     : ffffd800`090fb000 ffffd800`090f4000 00000000`00000000 00000000`00000000 : nt!KiStartSystemThread+0x34
+
+PROCESS ffff8706f6d9f080
+    SessionId: 0  Cid: 0224    Peb: e00b802000  ParentCid: 01a8
+    DirBase: 1167f8000  ObjectTable: 00000000  HandleCount:   0.
+    Image: smss.exe
+
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`097f7858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`097f7860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`097f7960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`097f79e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000a4`b98bf808 00007ff7`4c601b7c     0x00007ffb`c8f2f384
+05 000000a4`b98bf810 00000000`00000098     0x00007ff7`4c601b7c
+06 000000a4`b98bf818 00000000`000000f8     0x98
+07 000000a4`b98bf820 00000000`00000000     0xf8
+Loading User Symbols
+..
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`097f7858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`097f7860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`097f7960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`097f79e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000a4`b98bf808 00007ff7`4c601b7c     ntdll!NtTerminateProcess+0x14
+05 000000a4`b98bf810 00007ff7`4c601896     smss!NtProcessStartupW_AfterSecurityCookieInitialized+0x2dc
+06 000000a4`b98bf890 00007ffb`c8eedfc5     smss!NtProcessStartupW+0x16
+07 000000a4`b98bf8c0 00000000`00000000     ntdll!RtlUserThreadStart+0x35
+THREAD ffff8706f6ed1080  Cid 0270.0274  Teb: 0000000000000000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+DeviceMap                 ffffa70729207210
+Owning Process            ffff8706f6ec3080       Image:         smss.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      3792           Ticks: 1 (0:00:00:00.015)
+Context Switch Count      9              IdealProcessor: 1             
+UserTime                  00:00:00.000
+KernelTime                00:00:00.187
+Win32 Start Address smss!NtProcessStartupW (0x00007ff74c601880)
+Stack Init ffffd800097f7b70 Current ffffd800097f6fd0
+Base ffffd800097f8000 Limit ffffd800097f1000 Call 0000000000000000
+Priority 9  BasePriority 8  IoPriority 2  PagePriority 5
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+ffffd800`097f7858 fffff804`364a9695     : ffff8706`f6ed1508 ffff8706`f6ed1508 ffff8706`f6ec3080 00000000`00000000 : nt!PspExitProcess
+ffffd800`097f7860 fffff804`3649d4e2     : 00000000`00000000 ffff8706`f6ec3001 ffff8706`f6ed10f4 000000a4`b9abb000 : nt!PspExitThread+0x5ed
+ffffd800`097f7960 fffff804`3623dce5     : ffff8706`00000270 ffff8706`f6ed1080 ffff8706`f6ec3080 ffff8706`f6ed9440 : nt!NtTerminateProcess+0xf2
+ffffd800`097f79e0 00007ffb`c8f2f384     : 00007ff7`4c601b7c 00000000`00000098 00000000`000000f8 00000000`00000000 : nt!KiSystemServiceCopyEnd+0x25 (TrapFrame @ ffffd800`097f79e0)
+000000a4`b98bf808 00007ff7`4c601b7c     : 00000000`00000098 00000000`000000f8 00000000`00000000 00000000`00000000 : ntdll!NtTerminateProcess+0x14
+000000a4`b98bf810 00007ff7`4c601896     : 00000000`00000003 00000000`00000000 0000026f`f1404710 00000000`00000000 : smss!NtProcessStartupW_AfterSecurityCookieInitialized+0x2dc
+000000a4`b98bf890 00007ffb`c8eedfc5     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : smss!NtProcessStartupW+0x16
+000000a4`b98bf8c0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x35
+
+PROCESS ffff8706f6ec3080
+    SessionId: 1  Cid: 0270    Peb: a4b9aba000  ParentCid: 01a8
+    DirBase: 10f8af000  ObjectTable: ffffa7072e2d1b00  HandleCount:  41.
+    Image: smss.exe
+
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`096e73f8 fffff804`3649929b     nt!PspExitProcess
+01 ffffd800`096e7400 fffff804`364e08de     nt!PspProcessDelete+0x14b
+02 ffffd800`096e74a0 fffff804`360cf473     nt!ObpRemoveObjectRoutine+0x7e
+03 ffffd800`096e7500 fffff804`364dd1c8     nt!ObfDereferenceObjectWithTag+0xc3
+04 ffffd800`096e7540 fffff804`364da8b9     nt!ObpCloseHandle+0x2d8
+05 ffffd800`096e7660 fffff804`3623dce5     nt!NtClose+0x39
+06 ffffd800`096e7690 fffff804`3622e7b0     nt!KiSystemServiceCopyEnd+0x25
+07 ffffd800`096e7828 fffff9d0`8c480f36     nt!KiServiceLinkage
+08 ffffd800`096e7830 fffff9d0`8c480dd7     win32kbase!_RegisterLogonProcess+0x126
+09 ffffd800`096e78a0 fffff9d0`8d33f05e     win32kbase!NtUserRegisterLogonProcess+0x157
+0a ffffd800`096e79b0 fffff804`3623dce5     win32k!NtUserRegisterLogonProcess+0x16
+0b ffffd800`096e79e0 00007ffb`c6c9b1f4     nt!KiSystemServiceCopyEnd+0x25
+0c 00000052`858ef488 00000000`00000000     0x00007ffb`c6c9b1f4
+Loading User Symbols
+PEB is paged out (Peb.Ldr = 000000a4`b9aba018).  Type ".hh dbgerr001" for details
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`096e73f8 fffff804`3649929b     nt!PspExitProcess
+01 ffffd800`096e7400 fffff804`364e08de     nt!PspProcessDelete+0x14b
+02 ffffd800`096e74a0 fffff804`360cf473     nt!ObpRemoveObjectRoutine+0x7e
+03 ffffd800`096e7500 fffff804`364dd1c8     nt!ObfDereferenceObjectWithTag+0xc3
+04 ffffd800`096e7540 fffff804`364da8b9     nt!ObpCloseHandle+0x2d8
+05 ffffd800`096e7660 fffff804`3623dce5     nt!NtClose+0x39
+06 ffffd800`096e7690 fffff804`3622e7b0     nt!KiSystemServiceCopyEnd+0x25
+07 ffffd800`096e7828 fffff9d0`8c480f36     nt!KiServiceLinkage
+08 ffffd800`096e7830 fffff9d0`8c480dd7     win32kbase!_RegisterLogonProcess+0x126
+09 ffffd800`096e78a0 fffff9d0`8d33f05e     win32kbase!NtUserRegisterLogonProcess+0x157
+0a ffffd800`096e79b0 fffff804`3623dce5     win32k!NtUserRegisterLogonProcess+0x16
+0b ffffd800`096e79e0 00007ffb`c6c9b1f4     nt!KiSystemServiceCopyEnd+0x25
+0c 00000052`858ef488 00000000`00000000     0x00007ffb`c6c9b1f4
+THREAD ffff8706f6f1a080  Cid 02d4.02d8  Teb: 0000005285a8a000 Win32Thread: ffff8706f6f25320 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f19080       Image:         winlogon.exe
+Attached Process          ffff8706f6ec3080       Image:         smss.exe
+Wait Start TickCount      3815           Ticks: 1 (0:00:00:00.015)
+Context Switch Count      18             IdealProcessor: 1             
+UserTime                  00:00:00.078
+KernelTime                00:00:00.218
+Win32 Start Address 0x00007ff7aed40bb0
+Stack Init ffffd800096e7b70 Current ffffd800096e69f0
+Base ffffd800096e8000 Limit ffffd800096e1000 Call 0000000000000000
+Priority 15  BasePriority 15  IoPriority 2  PagePriority 5
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+ffffd800`096e73f8 fffff804`3649929b     : ffff8706`f48f6040 00000000`00000000 ffff8706`f6ec3080 00000000`00000000 : nt!PspExitProcess
+ffffd800`096e7400 fffff804`364e08de     : ffff8706`f6ec3080 ffff8706`f6ec3050 ffffd800`096e75f9 fffff804`360d4dd9 : nt!PspProcessDelete+0x14b
+ffffd800`096e74a0 fffff804`360cf473     : 00000000`00000000 00000000`00000000 ffffd800`096e75f9 ffff8706`f6ec3080 : nt!ObpRemoveObjectRoutine+0x7e
+ffffd800`096e7500 fffff804`364dd1c8     : ffffffff`fffffffd 00000000`00000001 00000000`00000001 ffff8706`f48cc140 : nt!ObfDereferenceObjectWithTag+0xc3
+ffffd800`096e7540 fffff804`364da8b9     : ffffa707`00000003 00000000`00000250 ffffffff`80001b84 fffff804`382a75d8 : nt!ObpCloseHandle+0x2d8
+ffffd800`096e7660 fffff804`3623dce5     : ffff8706`f6f1a080 ffffd800`096e76b0 ffffa707`2aaead80 fffff804`382a7786 : nt!NtClose+0x39
+ffffd800`096e7690 fffff804`3622e7b0     : fffff9d0`8c480f36 00000000`00000000 00000000`0000c350 00000000`000186a0 : nt!KiSystemServiceCopyEnd+0x25 (TrapFrame @ ffffd800`096e7690)
+ffffd800`096e7828 fffff9d0`8c480f36     : 00000000`00000000 00000000`0000c350 00000000`000186a0 00000000`00030d40 : nt!KiServiceLinkage
+ffffd800`096e7830 fffff9d0`8c480dd7     : 00000000`00000000 ffffd800`096e7949 0000019c`5210457c 00000000`00000000 : win32kbase!_RegisterLogonProcess+0x126
+ffffd800`096e78a0 fffff9d0`8d33f05e     : ffff8706`f6f1a080 00007ff7`aedb9178 0000019c`52104710 0000019c`521046f8 : win32kbase!NtUserRegisterLogonProcess+0x157
+ffffd800`096e79b0 fffff804`3623dce5     : ffff8706`f6f1a080 0bb0fca4`072f0000 00000000`00000001 ffff8706`00000000 : win32k!NtUserRegisterLogonProcess+0x16
+ffffd800`096e79e0 00007ffb`c6c9b1f4     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : nt!KiSystemServiceCopyEnd+0x25 (TrapFrame @ ffffd800`096e79e0)
+00000052`858ef488 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : 0x00007ffb`c6c9b1f4
+
+PROCESS ffff8706f6ec3080
+    SessionId: 1  Cid: 0270    Peb: a4b9aba000  ParentCid: 01a8
+    DirBase: 10f8af000  ObjectTable: 00000000  HandleCount:   0.
+    Image: smss.exe
+
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`09832858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`09832860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`09832960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`098329e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000c7`811ff7f8 00007ffb`c8ee1378     0x00007ffb`c8f2f384
+05 000000c7`811ff800 00000000`c0000001     0x00007ffb`c8ee1378
+06 000000c7`811ff808 00000000`00000000     0xc0000001
+Loading User Symbols
+...............
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`09832858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`09832860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`09832960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`098329e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000c7`811ff7f8 00007ffb`c8ee1378     ntdll!NtTerminateProcess+0x14
+05 000000c7`811ff800 00007ffb`c82a82bb     ntdll!RtlExitUserProcess+0xb8
+06 000000c7`811ff830 00007ff6`1ff15182     KERNEL32!ExitProcessImplementation+0xb
+07 000000c7`811ff860 00007ff6`1ff14924     lsass!wmain+0x30b2
+08 000000c7`811ff890 00007ffb`c82a26bd     lsass!_wmainCRTStartup+0x74
+09 000000c7`811ff8c0 00007ffb`c8eedfb8     KERNEL32!BaseThreadInitThunk+0x1d
+0a 000000c7`811ff8f0 00000000`00000000     ntdll!RtlUserThreadStart+0x28
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 0000000000000000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+DeviceMap                 ffffa70729207210
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      3943           Ticks: 2 (0:00:00:00.031)
+Context Switch Count      15             IdealProcessor: 1             
+UserTime                  00:00:00.078
+KernelTime                00:00:00.343
+Win32 Start Address lsass!wmainCRTStartup (0x00007ff61ff14940)
+Stack Init ffffd80009832b70 Current ffffd80009831fd0
+Base ffffd80009833000 Limit ffffd8000982c000 Call 0000000000000000
+Priority 9  BasePriority 9  IoPriority 2  PagePriority 5
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+ffffd800`09832858 fffff804`364a9695     : ffff8706`f6f4c508 ffff8706`f6f4c508 ffff8706`f6f8c080 00000000`00000000 : nt!PspExitProcess
+ffffd800`09832860 fffff804`3649d4e2     : 00000000`c0000001 ffff8706`f6f8c001 ffff8706`f6f4c0f4 000000c7`812e7000 : nt!PspExitThread+0x5ed
+ffffd800`09832960 fffff804`3623dce5     : ffff8706`00000318 ffff8706`f6f4c080 ffff8706`f6f8c080 ffff8706`c0000034 : nt!NtTerminateProcess+0xf2
+ffffd800`098329e0 00007ffb`c8f2f384     : 00007ffb`c8ee1378 00000000`c0000001 00000000`00000000 00000000`00000000 : nt!KiSystemServiceCopyEnd+0x25 (TrapFrame @ ffffd800`098329e0)
+000000c7`811ff7f8 00007ffb`c8ee1378     : 00000000`c0000001 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!NtTerminateProcess+0x14
+000000c7`811ff800 00007ffb`c82a82bb     : 0000021c`3ca06fe0 000000c7`811ff860 00007b0f`232e9cbc 00000000`00000000 : ntdll!RtlExitUserProcess+0xb8
+000000c7`811ff830 00007ff6`1ff15182     : 00000000`0000001f 00000000`00000007 00000000`000000bc 00000000`00000000 : KERNEL32!ExitProcessImplementation+0xb
+000000c7`811ff860 00007ff6`1ff14924     : 00000000`00000001 00000000`00000009 00000000`00000000 00000000`00000000 : lsass!wmain+0x30b2
+000000c7`811ff890 00007ffb`c82a26bd     : 00000000`00000000 000000c7`811ff8d0 00000000`00000000 00000000`00000000 : lsass!_wmainCRTStartup+0x74
+000000c7`811ff8c0 00007ffb`c8eedfb8     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : KERNEL32!BaseThreadInitThunk+0x1d
+000000c7`811ff8f0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x28
+
+PROCESS ffff8706f6f8c080
+    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278
+    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.
+    Image: lsass.exe
+
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`096779d8 fffff804`3623dce5     nt!NtShutdownSystem
+01 ffffd800`096779e0 00007ffb`c8f32654     nt!KiSystemServiceCopyEnd+0x25
+02 000000bc`6e17f1c8 00007ff6`09d43905     ntdll!NtShutdownSystem+0x14
+03 000000bc`6e17f1d0 00000000`00000000     0x00007ff6`09d43905
+rax=fffff804363f4c90 rbx=ffff8706f6f4c080 rcx=0000000000000001
+rdx=0000000000000000 rsi=000000bc6e17f2d8 rdi=0000000000000000
+rip=fffff804363f4c90 rsp=ffffd800096779d8 rbp=ffffd80009677a60
+ r8=000000bc6e17f0c8  r9=0000000000000000 r10=fffff804363f4c90
+r11=0000000000527e20 r12=0000000000000000 r13=00007ff609d82208
+r14=0000000000000001 r15=0000000000000001
+iopl=0         nv up ei pl zr na po nc
+cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246
+nt!NtShutdownSystem:
+fffff804`363f4c90 4883ec28        sub     rsp,28h
+Loading User Symbols
+.................
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`096779d8 fffff804`3623dce5     nt!NtShutdownSystem
+01 ffffd800`096779e0 00007ffb`c8f32654     nt!KiSystemServiceCopyEnd+0x25
+02 000000bc`6e17f1c8 00007ff6`09d43905     ntdll!NtShutdownSystem+0x14
+03 000000bc`6e17f1d0 00007ff6`09d3e7fe     wininit!InitiatePanicSystemShutdown+0x245
+04 000000bc`6e17f290 00007ffb`c82a26bd     wininit!SystemProcessDeathWorker+0x32e
+05 000000bc`6e17f960 00007ffb`c8eedfb8     KERNEL32!BaseThreadInitThunk+0x1d
+06 000000bc`6e17f990 00000000`00000000     ntdll!RtlUserThreadStart+0x28
+THREAD ffff8706f6f4c080  Cid 0278.034c  Teb: 000000bc6dd7f000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+DeviceMap                 ffffa70729207210
+Owning Process            ffff8706f6ed3080       Image:         wininit.exe
+Attached Process          N/A            Image:         N/A
+Wait Start TickCount      4015           Ticks: 3840 (0:00:01:00.000)
+Context Switch Count      5              IdealProcessor: 2             
+UserTime                  00:00:00.000
+KernelTime                00:00:00.031
+Win32 Start Address wininit!SystemProcessDeathWorker (0x00007ff609d3e4d0)
+Stack Init ffffd80009677b70 Current ffffd800096775b0
+Shutdown occurred at (Sun Nov 29 18:32:27.000 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
     }
 
     AfterAll {
@@ -6544,5 +6855,41 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         $script:r27Verify | Should -Match 'lsassPrestageResult'
         $script:r27Verify | Should -Match 'kd-symbol-prestage-lsass'
         $script:r27Verify | Should -Match 'lsass symbol pre-stage \(round 27\)'
+    }
+
+    It 'names lsass as the dead process when exit blocks run past 50 lines (round 28)' {
+        # Regression for the round 27 verdict bug: the CI verdict
+        # said smss.exe while the log order proves the last exit
+        # before the shutdown was lsass.exe Cid 0318. The round 27
+        # exit command runs a second `k` after `.reload /user`,
+        # which stretches each exit block: the lsass block is 52
+        # lines from marker to Image, one smss cleanup block is
+        # 61 -- both past the old 50-line scan window, so the
+        # parser dropped them and fell back to the last smss
+        # block it did see. The window is now 100 lines.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r27KdLogLongExitBlocks -Transport 'kdnet'
+        $parsed.ProcessExitHit | Should -BeTrue
+        $parsed.ProcessExitImages.Count | Should -Be 5
+        $parsed.ProcessExitImages[0] | Should -Be 'smss.exe'
+        $parsed.ProcessExitImages[1] | Should -Be 'smss.exe'
+        $parsed.ProcessExitImages[2] | Should -Be 'smss.exe'
+        $parsed.ProcessExitImages[3] | Should -Be 'smss.exe'
+        $parsed.ProcessExitImages[4] | Should -Be 'lsass.exe'
+        $parsed.ProcessExitKillers[0] | Should -Be 'smss.exe'
+        $parsed.ProcessExitKillers[1] | Should -Be 'System'
+        $parsed.ProcessExitKillers[2] | Should -Be 'smss.exe'
+        $parsed.ProcessExitKillers[3] | Should -Be 'winlogon.exe'
+        $parsed.ProcessExitKillers[4] | Should -Be 'lsass.exe'
+        # The second `k` (after .reload /user) resolves the
+        # user-mode frames: lsass!wmain+0x30b2 is what called
+        # ExitProcess(0xC0000001).
+        $parsed.ProcessExitStacks[4] | Should -Match 'lsass!wmain\+0x30b2'
+        $parsed.ProcessExitStacks[4] | Should -Match 'ntdll!RtlExitUserProcess'
+        $parsed.ProcessExitStacks[4] | Should -Match 'KERNEL32!ExitProcessImplementation'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+        $parsed.DeadProcessKiller | Should -Be 'lsass.exe'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.PanicCallerResolved | Should -BeTrue
     }
 }
