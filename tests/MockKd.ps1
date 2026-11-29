@@ -39,6 +39,13 @@
 #     dump with csrss.exe MISSING (it is the dead process). Fires
 #     BEFORE -shutdownhit at both call sites: the panic call is
 #     what reaches NtShutdownSystem.
+#   -wininitload    : once the init script has run, append a fake
+#     wininit.exe load event -- the `sxe ld:wininit` trap firing:
+#     the *** WININIT LOADED *** marker the -c command echoes,
+#     then a `bl` listing in which breakpoint 3 shows a resolved
+#     address (00007ff6`db1c36c0, the round 22 synthetic bound
+#     form) instead of `u`. Fires BEFORE -panichit at both call
+#     sites: the module loads before the death worker calls it.
 # Default (no flags): the round 18 behaviour -- the target never
 # breaks in on its own, so without a '.break' on stdin the -c script
 # never runs and no KD-INIT marker ever appears.
@@ -54,6 +61,7 @@ $bonc = $false
 $breakOnModuleLoad = $false
 $shutdownHit = $false
 $panicHit = $false
+$wininitLoad = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-logo' -and ($i + 1) -lt $args.Count) { $logo = $args[$i + 1] }
     if ($args[$i] -eq '-c' -and ($i + 1) -lt $args.Count) {
@@ -66,6 +74,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-d') { $breakOnModuleLoad = $true }
     if ($args[$i] -eq '-shutdownhit') { $shutdownHit = $true }
     if ($args[$i] -eq '-panichit') { $panicHit = $true }
+    if ($args[$i] -eq '-wininitload') { $wininitLoad = $true }
 }
 if (-not $logo) { exit 1 }
 
@@ -79,6 +88,24 @@ $script:mockPendingLines = @()
 $script:mockScriptRan = $false
 $script:mockHitEmitted = $false
 $script:mockPanicHitEmitted = $false
+$script:mockWininitLoadEmitted = $false
+
+function Add-MockKdWininitLoad {
+    # Round 23: a fake wininit.exe load event -- the `sxe
+    # ld:wininit` trap firing once the init script ran. The -c
+    # command echoes the marker, loads the symbols (`ld wininit`,
+    # PDB pre-staged), then `bl` shows the binding state:
+    # breakpoint 3 now carries a resolved address
+    # (00007ff6`db1c36c0, the round 22 synthetic bound form),
+    # not `u`. Emitted once, only after the init script ran.
+    if ($script:mockWininitLoadEmitted) { return }
+    $script:mockWininitLoadEmitted = $true
+    Add-MockKdLogLine -Line '*** WININIT LOADED ***'
+    Add-MockKdLogLine -Line '     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
+    Add-MockKdLogLine -Line '     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"'
+    Add-MockKdLogLine -Line '     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
+    Add-MockKdLogLine -Line '     3 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"'
+}
 
 function Add-MockKdPanicHit {
     # Round 22: a fake PANICSYSTEMSHUTDOWN HIT block, modeled on
@@ -270,6 +297,13 @@ if (-not $noConnect) {
     }
 }
 
+if ($wininitLoad -and $script:mockScriptRan) {
+    # The init script ran at connect (e.g. -bonc): wininit.exe
+    # loads next, the `sxe ld:wininit` trap fires, the symbols
+    # load and the deferred breakpoint binds -- before the death
+    # worker can call into it.
+    Add-MockKdWininitLoad
+}
 if ($panicHit -and $script:mockScriptRan) {
     # The init script ran at connect (e.g. -bonc): the guest runs
     # on, wininit panics first, then reaches NtShutdownSystem.
@@ -312,6 +346,11 @@ while ($true) {
         # A debugger command typed at the prompt (the stage-2 replay
         # sends the init lines one by one).
         $null = Invoke-MockKdScriptLine -Line $t
+    }
+    if ($wininitLoad -and $script:mockScriptRan) {
+        # The init script ran at this break-in (e.g. a .break after
+        # connect): wininit.exe loads next and the trap fires.
+        Add-MockKdWininitLoad
     }
     if ($panicHit -and $script:mockScriptRan) {
         # The init script ran at this break-in (e.g. a .break after

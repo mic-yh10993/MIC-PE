@@ -1962,12 +1962,47 @@ function Write-CleanKdInitScript {
     # -- Invoke-CleanWininitSymbolPrestage warms the same local
     # cache with it; if that fetch fails the breakpoint stays
     # deferred and the round keeps the round 21 behaviour.
+    # Round 23: the round 22 breakpoint NEVER BOUND -- the `bl`
+    # in the init script already showed `e Disable Clear u`
+    # (unresolved, no address), and it stayed that way for the
+    # whole session, so PANICSYSTEMSHUTDOWN HIT never appeared.
+    # The PDB was cached (symchk exit 0, PDB Matched TRUE), so
+    # the failure is not the symbols: the r22 micpe-kd.log has
+    # ZERO module-load notifications for any user-mode image
+    # (only two `refs.sys loaded.` driver lines, 0 ModLoad lines,
+    # 0 reload/sxe lines) -- a deferred `bu` only resolves when
+    # a module-load event reaches the debugger, and no such event
+    # ever arrived. Microsoft Learn (Controlling Exceptions and
+    # Events) gives the explicit mechanism: `sxe ld[:Module]`
+    # breaks when the named module loads, and `sxe -c "Cmd"` runs
+    # a command (semicolon-separated) when the event fires. So
+    # the init script now arms `sxe ld:wininit` BEFORE the `bu`:
+    # when wininit.exe loads, the -c command echoes the marker,
+    # loads the symbols (`ld wininit`, PDB pre-staged), prints
+    # the binding state (`bl` -- breakpoint 3 shows an address
+    # when it bound, `u` when it did not), then `g`. The `g` is
+    # required: the driver has no mechanism to resume the target
+    # after a mid-session break, so the -c command must continue
+    # itself. A bare `ld wininit` after the `bu` covers the
+    # already-loaded branch: if wininit.exe is already in the
+    # debugger's module list when the script runs, `ld` loads its
+    # PDB now and the deferred `bu` resolves at once; if it is
+    # not loaded yet, `ld` only prints an error line and the
+    # script carries on (a failed command never swallows `g`,
+    # same principle as round 36). `!gflag +ksl` is deliberately
+    # NOT used: Microsoft Learn says ksl (FLG_ENABLE_
+    # KDEBUG_SYMBOL_LOAD) loads kernel symbols into kernel memory
+    # at the NEXT boot -- a boot-time flag, unrelated to
+    # user-mode load events; the forum claim that it enables sxe
+    # to report them has no Microsoft documentation behind it.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
         'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
+        'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"'
+        'ld wininit'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -3388,6 +3423,8 @@ function ConvertFrom-CleanKdLog {
         PanicShutdownCaller = $null
         PanicShutdownStrings = @()
         PanicShutdownUlongs = @()
+        WininitLoaded = $false
+        WininitBreakpointBound = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
     if ([string]::IsNullOrWhiteSpace($Content)) { return $result }
@@ -3422,6 +3459,21 @@ function ConvertFrom-CleanKdLog {
         # death worker calling InitiatePanicSystemShutdown, one
         # level up from NtShutdownSystem.
         if ($l -match '^\s*\*\*\* PANICSYSTEMSHUTDOWN HIT \*\*\*\s*$') { $result.PanicShutdownHit = $true }
+        # Round 23 (seed rerun 23): the wininit load trap. The
+        # `sxe ld:wininit` -c command echoes the marker when
+        # wininit.exe loads, then `bl` prints the binding state:
+        # breakpoint 3 shows a resolved address when the deferred
+        # `bu` bound, `u` when it stayed deferred (the round 22
+        # failure -- the init `bl` already showed `u`, and no
+        # load event ever arrived). The marker regex is anchored
+        # like the HIT markers, so the `sxe` command echo (which
+        # carries the marker text inside its quotes, prefixed by
+        # `kd>`) cannot false-positive it. The `bl` line regex
+        # takes only a hex address (with the backtick separator);
+        # `u` is not hex, so a deferred line never matches.
+        if ($l -match '^\s*\*\*\* WININIT LOADED \*\*\*\s*$') { $result.WininitLoaded = $true }
+        $bm = [regex]::Match($l, '^\s*3\s+e\s+Disable\s+Clear\s+([0-9a-fA-F`]+)\s+0001')
+        if ($bm.Success) { $result.WininitBreakpointBound = $true }
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
@@ -4633,6 +4685,14 @@ try {
             if ($kdShutdown.PanicShutdownStrings -and $kdShutdown.PanicShutdownStrings.Count -gt 0) { $what += ($kdShutdown.PanicShutdownStrings -join ', ') }
             if ($kdShutdown.PanicShutdownCaller) { $what += ('panic caller: {0}' -f $kdShutdown.PanicShutdownCaller) }
             if ($what.Count -gt 0) { $panic = ('; panic shutdown trigger: {0}' -f ($what -join '; ')) }
+        }
+        elseif ($kdShutdown.WininitLoaded) {
+            # Round 23: the load trap fired but the panic
+            # breakpoint never did -- name the binding state so
+            # the check record can tell "trap fired, breakpoint
+            # bound, but never hit" from "trap never fired".
+            $bound = if ($kdShutdown.WininitBreakpointBound) { 'bound' } else { 'still deferred' }
+            $panic = ('; wininit load event fired, panic breakpoint {0}' -f $bound)
         }
         throw ('QEMU screen check: live KD captured a guest-initiated shutdown (NtShutdownSystem/HalpPowerWriteResetCommand; call stack in micpe-kd.log{0}{1}); the guest never reached LogonUI -- not a black-screen boot stall' -f $caller, $panic)
     }

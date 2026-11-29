@@ -2238,18 +2238,22 @@ Describe 'Round 27 KD launch probe' {
         # parameters once the script runs. Round 18 (seed rerun 18):
         # two shutdown breakpoints follow the KeBugCheckEx one, and
         # round 22 adds the wininit panic breakpoint after them, so
-        # the script is 9 lines.
-        $lines.Count | Should -Be 9
+        # the script is 11 lines (round 23 adds the `sxe ld:wininit`
+        # trap before the panic breakpoint and the bare `ld wininit`
+        # after it).
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match 'KEBUGCHECKEX HIT'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $lines[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
-        $lines[5] | Should -Be 'bl'
-        $lines[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[7] | Should -Be 'g'
-        $lines[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[4] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
+        $lines[5] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[6] | Should -Be 'ld wininit'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'finds kd.exe next to cdb.exe and returns null when it is absent' {
@@ -2718,15 +2722,19 @@ DBGHELP: Timeout to store: d:\a\mic-pe\mic-pe\verify-clean-out\kd-symbols*https:
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
         # Round 18 (seed rerun 18): two shutdown breakpoints sit
         # between the KeBugCheckEx one and `bl`; round 22 adds the
-        # wininit panic breakpoint after them.
+        # wininit panic breakpoint after them; round 23 adds the
+        # `sxe ld:wininit` trap before it and the bare `ld wininit`
+        # after it.
         $init[2] | Should -Match 'bu nt!NtShutdownSystem'
         $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $init[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
-        $init[5] | Should -Be 'bl'
-        $init[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[7] | Should -Be 'g'
-        $init[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
-        $init.Count | Should -Be 9
+        $init[4] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
+        $init[5] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $init[6] | Should -Be 'ld wininit'
+        $init[7] | Should -Be 'bl'
+        $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[9] | Should -Be 'g'
+        $init[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init.Count | Should -Be 11
     }
 
     It 'locates symchk.exe next to cdb.exe and returns null without it' {
@@ -3161,17 +3169,19 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # the script runs.
         Write-CleanKdInitScript -InitScriptPath $script:r33KdInit
         $init = Get-Content -LiteralPath $script:r33KdInit
-        $init.Count | Should -Be 9
+        $init.Count | Should -Be 11
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
         $init[1] | Should -Match 'du poi\(@r8\+8\)'
         $init[2] | Should -Match 'bu nt!NtShutdownSystem'
         $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
-        $init[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
-        $init[5] | Should -Be 'bl'
-        $init[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[7] | Should -Be 'g'
-        $init[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init[4] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
+        $init[5] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $init[6] | Should -Be 'ld wininit'
+        $init[7] | Should -Be 'bl'
+        $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[9] | Should -Be 'g'
+        $init[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'keeps the breakpoint design in the session header comment for round 34' {
@@ -3522,7 +3532,9 @@ Evaluate expression: 18446744073709551640 = ffffffffc0000428
     It 'writes the init script with the five explicit register prints, in order, and no .if (round 36)' {
         Write-CleanKdInitScript -InitScriptPath $script:r36KdInit
         $lines = Get-Content -LiteralPath $script:r36KdInit
-        $lines.Count | Should -Be 9
+        # Round 23: two more lines (the `sxe ld:wininit` trap and
+        # the bare `ld wininit`).
+        $lines.Count | Should -Be 11
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match '\? @rcx; \? @rdx; \? @r8; \? @r9; \? poi\(@rsp\+0x20\)'
         # The `du` lines stay (they are the 0x5A strings), but no
@@ -3684,7 +3696,9 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with the shutdown breakpoints (round 18, round 22 adds the panic one)' {
         Write-CleanKdInitScript -InitScriptPath $script:r18KdInit
         $lines = Get-Content -LiteralPath $script:r18KdInit
-        $lines.Count | Should -Be 9
+        # Round 23: the `sxe ld:wininit` trap before the panic
+        # breakpoint, the bare `ld wininit` after it.
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -3701,6 +3715,7 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # The power-write breakpoint is minimal (the system is
         # mid-shutdown, interrupts off): stack + registers only.
         $lines[3] | Should -Match '\bk\b; r; g"$'
+        $lines[4] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         # Round 22: the panic breakpoint catches the trigger one
         # level up -- wininit's death worker calling
         # InitiatePanicSystemShutdown. It dumps the stack (which
@@ -3709,14 +3724,15 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # poi(@rcx+8)` -- rcx is a PUNICODE_STRING, not the
         # characters) and the two ULONG arguments, then the
         # calling thread and the process list, then resumes.
-        $lines[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
-        $lines[4] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
-        $lines[4] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
-        $lines[4] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
-        $lines[5] | Should -Be 'bl'
-        $lines[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[7] | Should -Be 'g'
-        $lines[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[5] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $lines[5] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
+        $lines[5] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[6] | Should -Be 'ld wininit'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
         ($lines -join "`n") | Should -Not -Match '\.if'
@@ -4415,7 +4431,9 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with !thread and !peb in the NtShutdownSystem breakpoint (round 21)' {
         Write-CleanKdInitScript -InitScriptPath $script:r21KdInit
         $lines = Get-Content -LiteralPath $script:r21KdInit
-        $lines.Count | Should -Be 9
+        # Round 23: two more lines (the `sxe ld:wininit` trap and
+        # the bare `ld wininit`).
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Match '^\s*\.echo \*\*\* KD-INIT START \*\*\*\s*$'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
@@ -4425,8 +4443,8 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         # trailing `g` lets the shutdown proceed.
         $lines[2] | Should -Match '\bk\b; r; !thread; !peb; !process 0 0; g"$'
         $lines[2] | Should -Not -Match '\.if'
-        $lines[7] | Should -Match '^\s*g\s*$'
-        $lines[8] | Should -Match 'KD-INIT G ISSUED'
+        $lines[9] | Should -Match '^\s*g\s*$'
+        $lines[10] | Should -Match 'KD-INIT G ISSUED'
     }
 
     It 'parses the shutdown caller process from the !thread Owning Process line (round 21)' {
@@ -4821,11 +4839,15 @@ Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with the wininit panic breakpoint (round 22)' {
         Write-CleanKdInitScript -InitScriptPath $script:r22KdInit
         $lines = Get-Content -LiteralPath $script:r22KdInit
-        $lines.Count | Should -Be 9
+        # Round 23: the script grew by two lines -- the `sxe
+        # ld:wininit` trap before the panic breakpoint, and the
+        # bare `ld wininit` after it (already-loaded branch).
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        $lines[4] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
         # Round 22: the panic breakpoint catches the trigger one
         # level up. rcx/rdx are PUNICODE_STRINGs (pointers to the
         # struct), so the strings come from `du poi(@rcx+8)` /
@@ -4834,15 +4856,16 @@ Shutdown occurred at (Sun Nov 29 04:59:55.048 2026 (UTC + 0:00))...unloading all
         # UNICODE_STRING args. r8/r9 are the two ULONGs, printed
         # positionally with `?`. No `.if`: a command that fails to
         # parse would swallow `g` and freeze the guest mid-shutdown.
-        $lines[4] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
-        $lines[4] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
-        $lines[4] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
-        $lines[4] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
-        $lines[4] | Should -Not -Match '\.if'
-        $lines[5] | Should -Be 'bl'
-        $lines[6] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[7] | Should -Be 'g'
-        $lines[8] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[5] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $lines[5] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
+        $lines[5] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[5] | Should -Not -Match '\.if'
+        $lines[6] | Should -Be 'ld wininit'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'parses the panic shutdown trigger from the InitiatePanicSystemShutdown hit (round 22)' {
@@ -5081,5 +5104,314 @@ kd> bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !
         $result.Reason | Should -Match 'symchk exited 1'
         Test-Path -LiteralPath $result.SummaryPath | Should -BeTrue
         (Get-Content -LiteralPath $result.SummaryPath -Raw) | Should -Match 'outcome: not cached'
+    }
+}
+
+Describe 'Round 42 seed (rerun 23) KD wininit load trap' {
+    BeforeAll {
+        # Same dot-source pattern as the round 19/20/21/22 blocks.
+        $script:r23Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r23-$(Get-Random)"
+        $script:r23Share = Join-Path $script:r23Dir 'share'
+        New-Item -ItemType Directory -Path $script:r23Share -Force | Out-Null
+        $script:r23Iso = Join-Path $script:r23Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r23Iso -Force | Out-Null
+        $script:r23Work = Join-Path $script:r23Dir 'work'
+        New-Item -ItemType Directory -Path $script:r23Work -Force | Out-Null
+        $script:r23Code = Join-Path $script:r23Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r23Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r23Iso -OvmfPath $script:r23Code -WorkDir $script:r23Work
+        $script:r23Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r23KdInit = Join-Path $script:r23Work 'kd-init.txt'
+        $script:r23MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r23Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R23MockKd {
+            # Same launcher as the round 19/20/21/22 blocks:
+            # MockKd.ps1 with the argv Start-CleanKdSession builds,
+            # stdin redirected; ExtraArgs appends mock-only flags
+            # such as -bonc, -wininitload, -panichit and
+            # -shutdownhit (the mock appends a fake WININIT LOADED
+            # block, then a fake PANICSYSTEMSHUTDOWN HIT block,
+            # then a fake NTSHUTDOWNSYSTEM HIT block, once the init
+            # script ran).
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r23Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r23MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R23MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+
+        # Synthetic kdnet transcript modeled on the REAL round 22
+        # micpe-kd.log (main-dialogue-verified): the init script's
+        # own `bl` shows breakpoint 3 as `u` (deferred, no
+        # address); then the `sxe ld:wininit` trap fires
+        # (*** WININIT LOADED ***), the `bl` in its -c command
+        # shows breakpoint 3 with a resolved address
+        # (00007ff6`db1c36c0, the round 22 synthetic bound form),
+        # and the guest goes on to shut down. The parser must read
+        # both the load event and the binding state off this log.
+        $script:r23KdLogWininitBound = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 07:01:34.434 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+     3 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+*** KD-INIT BU ISSUED ***
+KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
+We are running at normal mode.
+refs.sys loaded.
+refs.sys loaded.
+*** WININIT LOADED ***
+     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+     3 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+*** NTSHUTDOWNSYSTEM HIT ***
+THREAD ffff820100f79080  Cid 0278.034c  Teb: 0000000a8da31000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Owning Process            ffff820100d800c0       Image:         wininit.exe
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff820100d800c0
+    Image: wininit.exe
+Shutdown occurred at (Sun Nov 29 07:03:17.416 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+
+        # Same shape, but the trap never fired: the `bl` keeps
+        # showing `u` for breakpoint 3, and there is no WININIT
+        # LOADED marker -- this is the real round 22 log. The
+        # parser must leave both load fields false while still
+        # capturing the shutdown.
+        $script:r23KdLogWininitDeferred = @'
+Connected to Windows 10 22621 x64 target at (Sun Nov 29 07:01:34.434 2026 (UTC + 0:00)), ptr64 TRUE
+Kernel Debugger connection established.
+*** KD-INIT START ***
+     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"
+     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; !thread; !peb; !process 0 0; g"
+     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"
+     3 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+*** KD-INIT BU ISSUED ***
+KiInitializeMTRR: MTRR_MSR_DEFAULT is not consistent between processors.
+We are running at normal mode.
+refs.sys loaded.
+refs.sys loaded.
+*** NTSHUTDOWNSYSTEM HIT ***
+THREAD ffff820100f79080  Cid 0278.034c  Teb: 0000000a8da31000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Owning Process            ffff820100d800c0       Image:         wininit.exe
+**** NT ACTIVE PROCESS DUMP ****
+PROCESS ffff820100d800c0
+    Image: wininit.exe
+Shutdown occurred at (Sun Nov 29 07:03:17.416 2026 (UTC + 0:00))...unloading all symbol tables.
+'@
+    }
+
+    AfterAll {
+        foreach ($p in $script:r23MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r23Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'writes the init script with the wininit load trap (round 23)' {
+        Write-CleanKdInitScript -InitScriptPath $script:r23KdInit
+        $lines = Get-Content -LiteralPath $script:r23KdInit
+        $lines.Count | Should -Be 11
+        $lines[0] | Should -Be '.echo *** KD-INIT START ***'
+        $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
+        $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
+        $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
+        # Round 23: the load trap arms BEFORE the deferred
+        # breakpoint is registered, so a wininit.exe load that
+        # lands between the two lines still trips it. The -c
+        # command echoes the marker, loads the symbols
+        # (`ld wininit`, PDB pre-staged), prints the binding state
+        # (`bl` -- breakpoint 3 shows an address when it bound,
+        # `u` when it did not), then `g`: the driver has no
+        # mechanism to resume the target after a mid-session
+        # break, so the -c command must continue itself. The
+        # module name has no extension and no space after the
+        # colon (Microsoft Learn, sxe / co-installer docs).
+        $lines[4] | Should -Be 'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
+        # The panic breakpoint itself is unchanged from round 22.
+        $lines[5] | Should -Match 'bu wininit!InitiatePanicSystemShutdown'
+        $lines[5] | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $lines[5] | Should -Match 'du poi\(@rcx\+8\); du poi\(@rdx\+8\)'
+        $lines[5] | Should -Match '\? @r8; \? @r9; !thread; !process 0 0; g"$'
+        $lines[5] | Should -Not -Match '\.if'
+        # Round 23: the already-loaded branch -- if wininit.exe
+        # is already in the debugger's module list when the init
+        # script runs, `ld` loads its PDB now and the deferred
+        # `bu` resolves at once; if it is not loaded yet, `ld`
+        # only prints an error line and the script carries on to
+        # `bl` and `g` (semicolon/newline-separated commands do
+        # not swallow `g` on failure, same principle as round 36).
+        $lines[6] | Should -Be 'ld wininit'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+    }
+
+    It 'parses the wininit load event and the bound breakpoint (round 23)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r23KdLogWininitBound -Transport 'kdnet'
+        $parsed.WininitLoaded | Should -BeTrue
+        $parsed.WininitBreakpointBound | Should -BeTrue
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.InitStarted | Should -BeTrue
+        $parsed.InitBuIssued | Should -BeTrue
+    }
+
+    It 'leaves the load fields false when the trap never fired (round 23)' {
+        # The real round 22 log: the init `bl` shows `u` for
+        # breakpoint 3 and there is no WININIT LOADED marker --
+        # the load fields stay false while the shutdown is still
+        # captured. This is the round 22 failure mode, kept as a
+        # regression test.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r23KdLogWininitDeferred -Transport 'kdnet'
+        $parsed.WininitLoaded | Should -BeFalse
+        $parsed.WininitBreakpointBound | Should -BeFalse
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+    }
+
+    It 'does not false-positive the load marker on the sxe command echo (round 23)' {
+        # The init script line itself carries the marker text
+        # inside its quotes, and the mock echoes the line as
+        # `kd> sxe ...` -- neither may count as the event. Only
+        # the .echo output line (the marker on a line of its own)
+        # counts, same anchored shape as the HIT markers.
+        $log = @'
+kd> sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit
+kd> bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
+        $parsed.WininitLoaded | Should -BeFalse
+        $parsed.WininitBreakpointBound | Should -BeFalse
+        $parsed.PanicShutdownHit | Should -BeFalse
+    }
+
+    It 'does not call the breakpoint bound on the deferred bl line alone (round 23)' {
+        # A log with only the init `bl` (breakpoint 3 `u`) must
+        # not set the bound flag: `u` is not an address.
+        $log = @'
+*** KD-INIT START ***
+     3 e Disable Clear u                      0001 (0001) (wininit!InitiatePanicSystemShutdown ) ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); ? @r8; ? @r9; !thread; !process 0 0; g"
+*** KD-INIT BU ISSUED ***
+'@
+        $parsed = ConvertFrom-CleanKdLog -Content $log -Transport 'kdnet'
+        $parsed.WininitBreakpointBound | Should -BeFalse
+        $parsed.WininitLoaded | Should -BeFalse
+    }
+
+    It 'names the load event in the screen-gate verdict when the panic breakpoint never fired (round 23)' {
+        # Execution-level coverage of the verdict throw itself
+        # needs a QEMU run; assert the wiring in the source
+        # instead: the shutdown throw names the load event (and
+        # whether the panic breakpoint bound) when the parser
+        # fields are set but the panic breakpoint never fired --
+        # that distinguishes "trap never fired" from "trap fired
+        # but the breakpoint never hit" for the next round.
+        $script:r23Verify | Should -Match 'wininit load event fired'
+        $script:r23Verify | Should -Match 'WininitBreakpointBound'
+    }
+
+    It 'mock wininit load: the parser sees the load event and the bound breakpoint end to end (round 23)' {
+        # Same -bonc shape as the round 20/21/22 mock tests, plus
+        # -wininitload: the mock appends a fake WININIT LOADED
+        # block (marker + `bl` with breakpoint 3 resolved) once
+        # the init script ran, and the parser must read both the
+        # load event and the binding state off it.
+        $log = Join-Path $script:r23Work 'micpe-kd-wininitload.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r23KdInit | Out-Null
+        $proc = Start-R23MockKd -KdLogPath $log -InitPath $script:r23KdInit -ExtraArgs @('-bonc', '-wininitload')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r23KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $state['BuIssued'] | Should -BeTrue
+        $content = Get-Content -LiteralPath $log -Raw
+        $content | Should -Match 'WININIT LOADED'
+        $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
+        $parsed.WininitLoaded | Should -BeTrue
+        $parsed.WininitBreakpointBound | Should -BeTrue
+        $parsed.PanicShutdownHit | Should -BeFalse
+    }
+
+    It 'mock wininit load then panic then shutdown: the full chain wires through (round 23)' {
+        # -wininitload fires first (the module loads), then
+        # -panichit (the death worker calls in), then
+        # -shutdownhit (NtShutdownSystem): the parser must see
+        # the load event, the bound breakpoint, the panic trigger
+        # and the shutdown caller, in that order.
+        $log = Join-Path $script:r23Work 'micpe-kd-wininitload-panic.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r23KdInit | Out-Null
+        $proc = Start-R23MockKd -KdLogPath $log -InitPath $script:r23KdInit -ExtraArgs @('-bonc', '-wininitload', '-panichit', '-shutdownhit')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r23KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $state['BuIssued'] | Should -BeTrue
+        $content = Get-Content -LiteralPath $log -Raw
+        $content | Should -Match 'WININIT LOADED'
+        $content | Should -Match 'PANICSYSTEMSHUTDOWN HIT'
+        $content | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
+        $parsed.WininitLoaded | Should -BeTrue
+        $parsed.WininitBreakpointBound | Should -BeTrue
+        $parsed.PanicShutdownHit | Should -BeTrue
+        $parsed.PanicShutdownStrings.Count | Should -Be 2
+        $parsed.PanicShutdownStrings[0] | Should -Be 'csrss.exe'
+        $parsed.PanicShutdownCaller | Should -Be 'wininit.exe'
+        $parsed.ShutdownRequested | Should -BeTrue
+    }
+
+    It 'mock without the load event: the breakpoint stays deferred (round 23)' {
+        # The counter-case: -bonc with no -wininitload -- the init
+        # script runs, the `bl` in it shows `u` for breakpoint 3
+        # (the mock `bl` prints no breakpoint-3 address line at
+        # all), and no WININIT LOADED marker appears. The parser
+        # must not invent the load event or the binding.
+        $log = Join-Path $script:r23Work 'micpe-kd-nowininitload.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r23KdInit | Out-Null
+        $proc = Start-R23MockKd -KdLogPath $log -InitPath $script:r23KdInit -ExtraArgs @('-bonc')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r23KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $parsed = ConvertFrom-CleanKdLog -Content (Get-Content -LiteralPath $log -Raw) -Transport 'kdnet'
+        $parsed.WininitLoaded | Should -BeFalse
+        $parsed.WininitBreakpointBound | Should -BeFalse
     }
 }
