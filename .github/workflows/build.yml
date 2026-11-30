@@ -761,44 +761,25 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          function Probe-RegAdd {
-              param([string]$Label, [string]$KeyPath)
+          function Probe-Reg {
+              param([string]$Label, [string[]]$Args)
               Write-Host "=== $Label"
-              Write-Host "cmd: reg add `"$KeyPath`" /f"
-              $out = & reg.exe add $KeyPath /f 2>&1 | Out-String
+              Write-Host ("cmd: reg {0}" -f ($Args -join ' '))
+              $out = & reg.exe @Args 2>&1 | Out-String
               Write-Host ("result: exit={0} output=[{1}]" -f $LASTEXITCODE, $out.Trim())
           }
-          function Probe-RegQuery {
-              param([string]$Label, [string]$KeyPath)
-              $out = & reg.exe query $KeyPath 2>&1 | Out-String
-              Write-Host ("query {0}: exit={1} output=[{2}]" -f $Label, $LASTEXITCODE, $out.Trim())
-          }
-          # A: exact r33 shape -- 4-level deep path under a nonexistent GUID scratch key
-          Probe-RegAdd -Label 'A r33-exact deep path under nonexistent scratch key' -KeyPath 'HKLM\MICPE_BUILD_TARGETSW_9ee25f7a\Microsoft\SystemCertificates\MY'
-          # B: single level under HKLM
-          Probe-RegAdd -Label 'B single level' -KeyPath 'HKLM\MICPE_PROBE_B'
-          # C: two levels under a nonexistent parent
-          Probe-RegAdd -Label 'C two levels under nonexistent parent' -KeyPath 'HKLM\MICPE_PROBE_C\Microsoft'
-          # D: pre-create the parent, then the same 3-level deep path under it
-          Probe-RegAdd -Label 'D0 pre-create parent' -KeyPath 'HKLM\MICPE_PROBE_D'
-          Probe-RegAdd -Label 'D deep path under EXISTING parent' -KeyPath 'HKLM\MICPE_PROBE_D\Microsoft\SystemCertificates\MY'
-          # E: level-by-level under a fresh key (the candidate fix shape)
-          Probe-RegAdd -Label 'E1 level 1' -KeyPath 'HKLM\MICPE_PROBE_E'
-          Probe-RegAdd -Label 'E2 level 2' -KeyPath 'HKLM\MICPE_PROBE_E\Microsoft'
-          Probe-RegAdd -Label 'E3 level 3' -KeyPath 'HKLM\MICPE_PROBE_E\Microsoft\SystemCertificates'
-          Probe-RegAdd -Label 'E4 level 4' -KeyPath 'HKLM\MICPE_PROBE_E\Microsoft\SystemCertificates\MY'
-          Probe-RegQuery -Label 'E full path' -KeyPath 'HKLM\MICPE_PROBE_E\Microsoft\SystemCertificates\MY'
-          # F: deep path under an EXISTING parent (HKLM\SOFTWARE)
-          Probe-RegAdd -Label 'F deep path under existing HKLM\SOFTWARE' -KeyPath 'HKLM\SOFTWARE\MICPE_PROBE_F\Microsoft\SystemCertificates\MY'
-          # G: deep path with a short parent name (rules out the GUID-suffix name itself)
-          Probe-RegAdd -Label 'G deep path, short parent name' -KeyPath 'HKLM\PROBE_G\A\B\C'
-          # Cleanup: delete every probe root (failures are only warnings; the runner is ephemeral)
-          foreach ($root in @('MICPE_BUILD_TARGETSW_9ee25f7a','MICPE_PROBE_B','MICPE_PROBE_C','MICPE_PROBE_D','MICPE_PROBE_E','MICPE_PROBE_F','PROBE_G')) {
-              $out = & reg.exe delete "HKLM\$root" /f 2>&1 | Out-String
-              Write-Host ("cleanup {0}: exit={1} output=[{2}]" -f $root, $LASTEXITCODE, $out.Trim())
-          }
-          $out = & reg.exe delete 'HKLM\SOFTWARE\MICPE_PROBE_F' /f 2>&1 | Out-String
-          Write-Host ("cleanup SOFTWARE\MICPE_PROBE_F: exit={0} output=[{1}]" -f $LASTEXITCODE, $out.Trim())
+          $hiveFile = Join-Path $env:TEMP 'probe-targetsw'
+          # H: the exact fixed sequence (scratch key anchored under existing HKLM\SOFTWARE)
+          Probe-Reg -Label 'H1 fixed add under HKLM\SOFTWARE' -Args @('add', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a\Microsoft\SystemCertificates\MY', '/f')
+          Probe-Reg -Label 'H2 save fixed subtree' -Args @('save', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', $hiveFile, '/y')
+          Probe-Reg -Label 'H3 load saved hive under verify key' -Args @('load', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a', $hiveFile)
+          Probe-Reg -Label 'H4 query MY in loaded hive' -Args @('query', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a\Microsoft\SystemCertificates\MY')
+          Probe-Reg -Label 'H5 unload verify key' -Args @('unload', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a')
+          Probe-Reg -Label 'H6 delete fixed scratch key' -Args @('delete', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', '/f')
+          # I: distinguish "first-level creation fails under any root" from "HKLM-specific"
+          Probe-Reg -Label 'I1 new top-level key under HKCU' -Args @('add', 'HKCU\MICPE_PROBE_HKCU', '/f')
+          Probe-Reg -Label 'I2 cleanup HKCU probe key' -Args @('delete', 'HKCU\MICPE_PROBE_HKCU', '/f')
+          if (Test-Path -LiteralPath $hiveFile) { Remove-Item -LiteralPath $hiveFile -Force }
           Write-Host 'PROBE DONE'
 
   # Round 42, Scheme A (user-approved 2026-11-27): one-off SAM/SECURITY
