@@ -3197,6 +3197,10 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # next kd.log says which branch ran. TargetSoftware is NOT
         # probed: FindAllCertificatesByOidValue unloads it before
         # returning, so it is always absent by the time lsass exits.
+        # Round 36 proved MiniNT does NOT exist at runtime
+        # (r37-diag/mechanism-note.md §4); round 37 seeds the key in
+        # the offline SYSTEM hive, so the probe now verifies the seed
+        # landed (the key is found) instead of the kernel creating it.
         Write-CleanKdInitScript -InitScriptPath $script:r33KdInit
         $init = Get-Content -LiteralPath $script:r33KdInit
         $init.Count | Should -Be 10
@@ -4211,6 +4215,44 @@ Describe 'Round 42 seed (rerun 20) KD break on connect' {
             $stored[0].Contains('\REGISTRY\MACHINE\SYSTEM\ControlSet001\Control\MiniNT') | Should -BeTrue
             # ... and no backslash-stripped malformed path survives.
             $stored[0].Contains('REGISTRYMACHINESYSTEM') | Should -BeFalse
+        }
+        finally { Stop-R20MockKd -Proc $proc }
+    }
+
+    It 'mock bl display doubles the stored MiniNT path backslashes: bl shows twelve, execution uses six (round 37)' {
+        # Round 37 adjudication (r37-diag/mechanism-note.md §4): kd
+        # unescapes the `bu` command string once when storing it, and
+        # `bl` displays the stored command with backslashes doubled.
+        # r36 kd.log line 71 shows 12 backslashes in the displayed
+        # command while the probe executed with 6 (single) -- so
+        # "bl shows a single backslash" is unachievable and the
+        # acceptance is now "the execution-time path is a single
+        # backslash". MockKd logs both forms: MOCK-BP-STORED is the
+        # stored command, MOCK-BL-DISPLAY is the `bl` echo. This test
+        # fails on the round 36 mock (no MOCK-BL-DISPLAY line) and
+        # passes once the display line exists.
+        $init = Join-Path $script:r20Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r20Work 'micpe-kd-minint-bl.log'
+        $proc = Start-R20MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $stored = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtTerminateProcess ' })
+            $stored.Count | Should -Be 1
+            $display = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BL-DISPLAY: bu nt!NtTerminateProcess ' })
+            $display.Count | Should -Be 1
+            # The stored command keeps the MiniNT path with single
+            # backslashes -- the form `!reg querykey` needs.
+            $stored[0].Contains('\REGISTRY\MACHINE\SYSTEM\ControlSet001\Control\MiniNT') | Should -BeTrue
+            # The `bl` echo doubles every backslash of the stored
+            # command -- the 12-backslash form in r36 kd.log line 71.
+            $display[0].Contains('\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT') | Should -BeTrue
+            # ... and the display form is exactly the stored form with
+            # each backslash doubled.
+            $display[0].Replace('MOCK-BL-DISPLAY: ', 'MOCK-BP-STORED: ') | Should -Be $stored[0].Replace('\', '\\')
         }
         finally { Stop-R20MockKd -Proc $proc }
     }

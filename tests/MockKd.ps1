@@ -542,12 +542,17 @@ function Invoke-MockKdScriptLine {
         $script:mockBpCount++
         Add-MockKdLogLine -Line ('Breakpoint {0} created (deferred)' -f $script:mockBpCount)
         # Round 36: log the command as kd stores it, after the
-        # C-style unescape of the quoted string -- the `bl` echo of
-        # a real session. A probe path written with single
-        # backslashes arrives here with none left.
+        # C-style unescape of the quoted string. A probe path written
+        # with single backslashes arrives here with none left.
+        # Round 37: MOCK-BP-STORED is the STORED command, not the
+        # `bl` echo -- a real `bl` displays the stored command with
+        # every backslash doubled (r36 kd.log line 71 shows 12
+        # backslashes while the probe executed with 6), so the mock
+        # also logs MOCK-BL-DISPLAY with each backslash doubled.
         if ($t -match '^bu\s+(\S+)\s+"(.*)"$') {
             $stored = Convert-MockKdBreakpointCommand -Command $Matches[2]
             Add-MockKdLogLine -Line ('MOCK-BP-STORED: bu {0} "{1}"' -f $Matches[1], $stored)
+            Add-MockKdLogLine -Line ('MOCK-BL-DISPLAY: bu {0} "{1}"' -f $Matches[1], $stored.Replace('\', '\\'))
         }
         return $false
     }

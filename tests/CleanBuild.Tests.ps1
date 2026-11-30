@@ -163,8 +163,8 @@ Describe 'Build-CleanPe.ps1 pipeline' {
         $script:CleanScriptText | Should -Match 'Start11Config\.exe'
     }
 
-    It 'imports the five clean .reg patches and enables MICPE in the staging SAM (round 42: the logon account is MICPE, RID 1000)' {
-        foreach ($reg in '10-clean-boot\.reg', '20-clean-start11\.reg', '30-clean-author\.reg', '40-clean-startallback\.reg', '50-clean-certstore\.reg') {
+    It 'imports the six clean .reg patches and enables MICPE in the staging SAM (round 42: the logon account is MICPE, RID 1000)' {
+        foreach ($reg in '10-clean-boot\.reg', '15-clean-minint\.reg', '20-clean-start11\.reg', '30-clean-author\.reg', '40-clean-startallback\.reg', '50-clean-certstore\.reg') {
             $script:CleanScriptText | Should -Match $reg
         }
         $script:CleanScriptText | Should -Match 'Invoke-RegistryScript'
@@ -344,7 +344,7 @@ Describe 'New-WimCapture' {
 Describe 'clean .reg patches' {
     BeforeAll {
         $script:RegTexts = @{}
-        foreach ($name in '10-clean-boot.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg', '50-clean-certstore.reg') {
+        foreach ($name in '10-clean-boot.reg', '15-clean-minint.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg', '50-clean-certstore.reg') {
             $path = Join-Path $script:RegDir $name
             $bytes = [System.IO.File]::ReadAllBytes($path)
             # UTF-16LE BOM
@@ -354,7 +354,7 @@ Describe 'clean .reg patches' {
         }
     }
 
-    It 'all five patches exist and start with the registry editor header' {
+    It 'all six patches exist and start with the registry editor header' {
         foreach ($name in $script:RegTexts.Keys) {
             $script:RegTexts[$name] | Should -Match '^Windows Registry Editor Version 5\.00'
         }
@@ -567,6 +567,31 @@ Describe 'clean .reg patches' {
         foreach ($sub in 'Certificates', 'CRLs', 'CTLs') {
             $text | Should -Match ('PE-SOFT\\Microsoft\\SystemCertificates\\MY\\' + $sub)
         }
+    }
+
+    It '15-clean-minint.reg seeds the empty MiniNT marker key (round 37)' {
+        # Round 37 (r37-diag/mechanism-note.md): the r36 live probe
+        # proved the kernel does not create ControlSet001\Control\
+        # MiniNT in our boot even though the BCD sets winpe=Yes, so
+        # lsass's IsWinPEHost returns 0 and lsass takes the non-WinPE
+        # branch, whose CertOpenStore fails with ERROR_FILE_NOT_FOUND
+        # (2) -> 0x80070002 -> LsapCheckIfMachineIsSecureByDefault
+        # 0xC0070002. The build seeds the empty key the kernel would
+        # have created on a normal WinPE boot; IsWinPEHost only opens
+        # the key (KEY_READ), it reads no value, so an empty key is
+        # enough. The key lives in the SYSTEM hive (PE-SYS mount)
+        # under ControlSet001, the current control set (Select
+        # Current=1, verified offline against r157).
+        $text = $script:RegTexts['15-clean-minint.reg']
+        $text | Should -Match 'PE-SYS\\ControlSet001\\Control\\MiniNT'
+        # Exactly one section header, and it is the MiniNT key.
+        @($text -split "`n" | Where-Object { $_.TrimStart().StartsWith('[') }).Count | Should -Be 1
+        # An empty key: no value lines at all (no line starts with a
+        # quote) -- IsWinPEHost reads no value from this key.
+        @($text -split "`n" | Where-Object { $_.TrimStart().StartsWith('"') }).Count | Should -Be 0
+        # The build reads the seed back after the registry step
+        # (warn-only, like every other read-back).
+        $script:CleanScriptText | Should -Match "ControlSet001\\Control\\MiniNT"
     }
 }
 

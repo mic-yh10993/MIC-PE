@@ -1518,7 +1518,7 @@ function Invoke-CleanRegistryStep {
         [string[]] $AppRegFiles = @()
     )
 
-    $regFiles = @('10-clean-boot.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg', '50-clean-certstore.reg') |
+    $regFiles = @('10-clean-boot.reg', '15-clean-minint.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg', '50-clean-certstore.reg') |
         ForEach-Object { Join-Path $regDirPath $_ }
     foreach ($regFile in $regFiles) {
         Assert-PathExists -Path $regFile -Label "registry patch $(Split-Path -Leaf $regFile)"
@@ -1883,6 +1883,19 @@ function Assert-CleanRegistry {
         # Round 17: print the actual values -- a silent success
         # leaves no evidence in the log.
         Write-SubStep "read-back: RecoveryEnvironment TargetOS is '$($recoveryEnv['TargetOS'])', SystemCertificates\MY present"
+
+        # Round 37: the MiniNT marker key (15-clean-minint.reg).
+        # lsass's IsWinPEHost opens CurrentControlSet\Control\MiniNT
+        # to decide the host is WinPE; the r36 live probe proved the
+        # kernel does not create it in our boot, so the build seeds
+        # it. An empty key reads back as an empty hashtable, not
+        # $null (same as the MY check above). Warn-only like every
+        # other read-back (early-debugging rule).
+        $miniNT = Get-RegistryKeyValues -KeyName 'PE-SYS' -SubKey 'ControlSet001\Control\MiniNT'
+        Assert-ReadBack -Condition ($null -ne $miniNT) -Message 'read-back: PE-SYS\ControlSet001\Control\MiniNT is missing'
+        # Round 17: print the actual result -- a silent success
+        # leaves no evidence in the log.
+        Write-SubStep 'read-back: PE-SYS\ControlSet001\Control\MiniNT present'
 
         $loader = Get-RegistryKeyValues -KeyName 'PE-SOFT' -SubKey 'Classes\CLSID\{117E3954-5034-453A-A18B-7B79493646E6}\InprocServer32'
         Assert-ReadBack -Condition ($null -ne $loader) -Message 'read-back: StartAllBack loader CLSID is missing'
