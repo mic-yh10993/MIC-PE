@@ -656,6 +656,30 @@ Describe 'clean app auto-discovery' {
         $targetHiveAt | Should -BeLessThan $captureAt
     }
 
+    It 'anchors the target hive scratch key under HKLM\SOFTWARE (round 34)' {
+        # Round 33 died in Invoke-CleanTargetHiveStep: reg add
+        # "HKLM\MICPE_BUILD_TARGETSW_<guid8>\Microsoft\SystemCertificates\MY"
+        # returned exit 1 ERROR_INVALID_PARAMETER. The r34 probe
+        # (build.yml probe job, runs 46425494342 + 46427175598) nailed
+        # the rule: reg add cannot create a first-level key directly
+        # under HKLM -- even a single-level add fails -- but it creates
+        # intermediate keys fine under an EXISTING first-level key
+        # (HKLM\SOFTWARE), and reg load still creates HKLM top-level
+        # keys. Level-by-level creation cannot fix it (pre-creating the
+        # parent is itself a reg add directly under HKLM). So the
+        # scratch key is anchored under HKLM\SOFTWARE; the verify key
+        # stays a bare HKLM top-level name because reg load creates it.
+        $script:CleanScriptText | Should -Match '\$tempRoot = "HKLM\\SOFTWARE\\\$tempKey"'
+        $script:CleanScriptText | Should -Match 'reg\.exe add "\$tempRoot\\Microsoft\\SystemCertificates\\MY"'
+        $script:CleanScriptText | Should -Match 'reg\.exe save "\$tempRoot"'
+        $script:CleanScriptText | Should -Match 'reg\.exe delete "\$tempRoot"'
+        $script:CleanScriptText | Should -Not -Match 'reg\.exe add "HKLM\\\$tempKey\\Microsoft'
+        $script:CleanScriptText | Should -Not -Match 'reg\.exe save "HKLM\\\$tempKey"'
+        $script:CleanScriptText | Should -Not -Match 'reg\.exe delete "HKLM\\\$tempKey"'
+        $script:CleanScriptText | Should -Match 'Mount-RegistryHive -HiveFile \$targetHive -KeyName \$verifyKey'
+        $script:CleanScriptText | Should -Not -Match 'SOFTWARE\\\$verifyKey'
+    }
+
     It 'discovers office and chrome (and only them) from the app/ tree' {
         # Mirror the script's discovery filter against the real tree:
         # install.bat + at least one top-level .reg, name not starting

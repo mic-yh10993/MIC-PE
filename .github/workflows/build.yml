@@ -54,10 +54,6 @@ on:
         description: "只跑 SAM 制种：官方映像过一次 specialize，取出 SAM/SECURITY（第 42 轮方案 A，一次性，不构建 PE）"
         type: boolean
         default: false
-      probe_reg_add:
-        description: "第 34 轮诊断探针：只跑 reg add 行为复现，不构建（临时，用完即删）"
-        type: boolean
-        default: false
   push:
     tags:
       - 'v*'
@@ -75,9 +71,7 @@ jobs:
     # Round 42 seed dispatch (inputs.seed == true) runs only the seed
     # job below; a normal dispatch (or a v* tag push, where inputs is
     # empty) runs this job. The two jobs are mutually exclusive.
-    # Probe mode (inputs.probe_reg_add == true) runs only the probe
-    # job below -- the build job is gated off there too.
-    if: inputs.seed != true && inputs.probe_reg_add != true
+    if: inputs.seed != true
     runs-on: windows-2025
     timeout-minutes: 360
 
@@ -741,47 +735,6 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $tag" }
           Write-Host "released $tag"
-
-  # Round 34 diagnostic (TEMPORARY -- delete before the r34 fix dispatch):
-  # reproduces the r33 failure where `reg add
-  # HKLM\<GUID scratch>\Microsoft\SystemCertificates\MY /f` returned
-  # exit 1 / ERROR_INVALID_PARAMETER (run 46414604290). A workflow file
-  # must exist on the default branch to be dispatched, so the probe
-  # lives in this already-resolvable file (same reason the seed job
-  # does). Dispatch with -f probe_reg_add=true; the build job is gated
-  # off in probe mode, so only this job runs (~2 minutes).
-  probe-reg-add:
-    name: Probe reg add (r34 diagnostic)
-    if: inputs.probe_reg_add == true
-    runs-on: windows-2025
-    timeout-minutes: 15
-
-    steps:
-      - name: Probe reg add behaviour
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          function Probe-Reg {
-              param([string]$Label, [string[]]$RegArgs)
-              Write-Host "=== $Label"
-              Write-Host ("cmd: reg {0}" -f ($RegArgs -join ' '))
-              $out = & reg.exe @RegArgs 2>&1 | Out-String
-              Write-Host ("result: exit={0} output=[{1}]" -f $LASTEXITCODE, $out.Trim())
-          }
-          $hiveFile = Join-Path $env:TEMP 'probe-targetsw'
-          # H: the exact fixed sequence (scratch key anchored under existing HKLM\SOFTWARE)
-          Probe-Reg -Label 'H1 fixed add under HKLM\SOFTWARE' -RegArgs @('add', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a\Microsoft\SystemCertificates\MY', '/f')
-          Probe-Reg -Label 'H2 save fixed subtree' -RegArgs @('save', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', $hiveFile, '/y')
-          Probe-Reg -Label 'H3 load saved hive under verify key' -RegArgs @('load', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a', $hiveFile)
-          Probe-Reg -Label 'H4 query MY in loaded hive' -RegArgs @('query', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a\Microsoft\SystemCertificates\MY')
-          Probe-Reg -Label 'H5 unload verify key' -RegArgs @('unload', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a')
-          Probe-Reg -Label 'H6 delete fixed scratch key' -RegArgs @('delete', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', '/f')
-          # I: distinguish "first-level creation fails under any root" from "HKLM-specific"
-          Probe-Reg -Label 'I1 new top-level key under HKCU' -RegArgs @('add', 'HKCU\MICPE_PROBE_HKCU', '/f')
-          Probe-Reg -Label 'I2 cleanup HKCU probe key' -RegArgs @('delete', 'HKCU\MICPE_PROBE_HKCU', '/f')
-          if (Test-Path -LiteralPath $hiveFile) { Remove-Item -LiteralPath $hiveFile -Force }
-          Write-Host 'PROBE DONE'
-          exit 0
 
   # Round 42, Scheme A (user-approved 2026-11-27): one-off SAM/SECURITY
   # seeding -- run the official Professional install.wim through

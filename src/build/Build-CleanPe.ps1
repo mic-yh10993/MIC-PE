@@ -1599,34 +1599,47 @@ function Invoke-CleanTargetHiveStep {
     # throws -- this is a build input, not a read-back, so a
     # missing MY key fails the build instead of reproducing the
     # exact 0xC0070002 this round is fixing.
+    # Round 34: the scratch key is anchored under the EXISTING
+    # HKLM\SOFTWARE, not directly under HKLM. Round 33 died here
+    # because reg add cannot create a first-level key directly
+    # under HKLM (exit 1 ERROR_INVALID_PARAMETER, even for a
+    # single-level add -- r34 probe, build.yml probe job, runs
+    # 46425494342 + 46427175598). reg add DOES create intermediate
+    # keys under an existing first-level key, and reg load still
+    # creates HKLM top-level keys (so the verify key below stays a
+    # bare HKLM name). Level-by-level creation cannot fix it --
+    # pre-creating the parent is itself a reg add directly under
+    # HKLM. HKCU top-level creation works, so this is HKLM-specific.
     [CmdletBinding()]
     param()
 
     $targetDir = Join-Path $paths.Staging 'MICPE\system32\config'
     $targetHive = Join-Path $targetDir 'software'
     $tempKey = "MICPE_BUILD_TARGETSW_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $tempRoot = "HKLM\SOFTWARE\$tempKey"
     $verifyKey = "MICPE_BUILD_TARGETSW_VERIFY_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 
     Write-Step 'building the minimal target SOFTWARE hive (round 33: lsass MY certificate store)'
     $null = New-Item -ItemType Directory -Path $targetDir -Force
     try {
-        # reg add creates the intermediate keys; /f suppresses the
-        # prompt. The key is empty on purpose -- no certificate is
-        # needed, only the store infrastructure.
-        $addOutput = & reg.exe add "HKLM\$tempKey\Microsoft\SystemCertificates\MY" /f 2>&1 | Out-String
+        # reg add creates the intermediate keys under the existing
+        # HKLM\SOFTWARE anchor; /f suppresses the prompt. The key
+        # is empty on purpose -- no certificate is needed, only the
+        # store infrastructure.
+        $addOutput = & reg.exe add "$tempRoot\Microsoft\SystemCertificates\MY" /f 2>&1 | Out-String
         if (($LASTEXITCODE -ne 0) -or (Test-CleanRegOutputHasError -RegOutput $addOutput)) {
             throw [System.InvalidOperationException]::new(
-                ("reg add HKLM\$tempKey\Microsoft\SystemCertificates\MY failed (exit {0}): {1}" -f $LASTEXITCODE, $addOutput.Trim()))
+                ("reg add $tempRoot\Microsoft\SystemCertificates\MY failed (exit {0}): {1}" -f $LASTEXITCODE, $addOutput.Trim()))
         }
         # reg save writes the subtree rooted at the temp key as a
         # hive file; RegLoadKeyWinPE later mounts it as
         # HKLM\TargetSoftware, so its root maps to TargetSoftware
         # and the MY key lands at TargetSoftware\Microsoft\
         # SystemCertificates\MY. /y overwrites without prompting.
-        $saveOutput = & reg.exe save "HKLM\$tempKey" $targetHive /y 2>&1 | Out-String
+        $saveOutput = & reg.exe save "$tempRoot" $targetHive /y 2>&1 | Out-String
         if (($LASTEXITCODE -ne 0) -or (Test-CleanRegOutputHasError -RegOutput $saveOutput)) {
             throw [System.InvalidOperationException]::new(
-                ("reg save HKLM\$tempKey to $targetHive failed (exit {0}): {1}" -f $LASTEXITCODE, $saveOutput.Trim()))
+                ("reg save $tempRoot to $targetHive failed (exit {0}): {1}" -f $LASTEXITCODE, $saveOutput.Trim()))
         }
         Assert-PathExists -Path $targetHive -Label 'staged target SOFTWARE hive'
         Write-SubStep ("target hive: {0} bytes at MICPE\system32\config\software (TargetOS X:\MICPE)" -f (Get-Item -LiteralPath $targetHive).Length)
@@ -1653,9 +1666,9 @@ function Invoke-CleanTargetHiveStep {
         # reg delete, not unload: the key was created with reg add,
         # never loaded as a hive. A failed delete is only a warning
         # -- the key is harmless runner litter, not a build input.
-        $null = & reg.exe delete "HKLM\$tempKey" /f 2>&1
+        $null = & reg.exe delete "$tempRoot" /f 2>&1
         if ($LASTEXITCODE -ne 0) {
-            Write-Warn "could not delete scratch key HKLM\$tempKey (exit $LASTEXITCODE); it is harmless build litter on the runner"
+            Write-Warn "could not delete scratch key $tempRoot (exit $LASTEXITCODE); it is harmless build litter on the runner"
         }
     }
     Write-Step 'built the minimal target SOFTWARE hive (round 33)'
