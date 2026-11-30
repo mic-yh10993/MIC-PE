@@ -2210,7 +2210,7 @@ function Write-CleanKdInitScript {
     # not new script lines. .catch keeps a missing !reg extension
     # (or a locked registry) from swallowing the trailing `g`.
     $ntTerminateFragments += '.echo *** MININT ***'
-    $ntTerminateFragments += '.catch { !reg querykey \REGISTRY\MACHINE\SYSTEM\ControlSet001\Control\MiniNT }'
+    $ntTerminateFragments += '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }'
     $ntTerminateFragments += 'g'
     $ntTerminateCommand = 'bu nt!NtTerminateProcess "' + ($ntTerminateFragments -join '; ') + '"'
     $initLines = @(

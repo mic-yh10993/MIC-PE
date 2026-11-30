@@ -712,6 +712,23 @@ Describe 'clean app auto-discovery' {
         $script:CleanScriptText | Should -Match 'Remove-Item -LiteralPath'
     }
 
+    It 'the self-verification log cleanup enumerates hidden files (round 36)' {
+        # Round 36: the round 35 cleanup loop never deleted anything
+        # -- zero 'removed self-verification log artifact' lines in
+        # the r35 job log -- yet the r156 boot.wim still carried
+        # software.LOG1 / .LOG2 / .TM.blf /
+        # .TMContainer*.regtrans-ms. wimlib --detailed on the r156
+        # boot.wim shows all five with Attributes 0x26 (Hidden +
+        # System + Archive); `reg load` creates the log siblings
+        # next to the hive file, hidden. Get-ChildItem without
+        # -Force never lists hidden files, so the loop saw only the
+        # (non-hidden) hive itself. The loop must use -Force, and
+        # anything left after it is a build failure, not a warning
+        # -- a dirty target hive must fail here, not waste a QEMU run.
+        $script:CleanScriptText | Should -Match 'Get-ChildItem -LiteralPath \$targetDir -File -Force'
+        $script:CleanScriptText | Should -Match 'target hive cleanup left'
+    }
+
     It 'discovers office and chrome (and only them) from the app/ tree' {
         # Mirror the script's discovery filter against the real tree:
         # install.bat + at least one top-level .reg, name not starting

@@ -1695,10 +1695,20 @@ function Invoke-CleanTargetHiveStep {
         # (r35-diag/mechanism-note.md section 6). This directory
         # holds only the target hive (nothing else writes to
         # MICPE\system32\config), so every sibling is a log.
-        foreach ($sibling in @(Get-ChildItem -LiteralPath $targetDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'software' })) {
+        # Round 36: the log siblings are Hidden+System files
+        # (wimlib --detailed on the r156 boot.wim: Attributes
+        # 0x26), and Get-ChildItem without -Force never lists
+        # hidden files -- the round 35 loop ran, saw nothing, and
+        # logged zero deletions while the files rode into the WIM.
+        foreach ($sibling in @(Get-ChildItem -LiteralPath $targetDir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'software' })) {
             Remove-Item -LiteralPath $sibling.FullName -Force
             Write-SubStep ("target hive: removed self-verification log artifact {0}" -f $sibling.Name)
         }
+        # Round 36: re-list with -Force -- anything left besides
+        # the hive itself is a build failure, not a warning. A
+        # dirty target hive must fail here, not waste a QEMU run.
+        $leftovers = @(Get-ChildItem -LiteralPath $targetDir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'software' })
+        Assert-True -Condition ($leftovers.Count -eq 0) -Message ("target hive cleanup left {0} file(s) next to the hive: {1}" -f $leftovers.Count, (($leftovers | ForEach-Object { $_.Name }) -join ', '))
     }
     finally {
         # The temp key is a build-time scratch key -- always remove

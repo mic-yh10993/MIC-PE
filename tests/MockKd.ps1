@@ -499,6 +499,33 @@ function Add-MockKdProcessExit {
     Add-MockKdLogLine -Line '    Image: wininit.exe'
 }
 
+function Convert-MockKdBreakpointCommand {
+    # Round 36: real kd.exe parses the double-quoted command string
+    # of `bu <addr> "<commands>"` with C-style escapes (Learn,
+    # bp, bu, bm: "You can use standard C-control characters (such
+    # as \n and \")"). `\\` is a literal backslash; any other `\X`
+    # drops the backslash -- live evidence r35 kd.log line 71 `bl`
+    # echo: the stored NtTerminateProcess command lost all six
+    # single backslashes of the `!reg querykey \REGISTRY\...` path
+    # (REGISTRYMACHINESYSTEMControlSet001ControlMiniNT). The mock
+    # applies the same rule so a probe whose path survives the
+    # round trip can be told apart from one that does not.
+    param([string] $Command)
+    $out = [System.Text.StringBuilder]::new()
+    $i = 0
+    while ($i -lt $Command.Length) {
+        $c = $Command[$i]
+        if ($c -eq '\' -and ($i + 1) -lt $Command.Length) {
+            $next = $Command[$i + 1]
+            if ($next -eq '\' -or $next -eq '"') { $null = $out.Append($next); $i += 2; continue }
+            # Unrecognised escape: kd drops the backslash, keeps the char.
+            $null = $out.Append($next); $i += 2; continue
+        }
+        $null = $out.Append($c); $i++
+    }
+    return $out.ToString()
+}
+
 function Invoke-MockKdScriptLine {
     param([string] $Line)
     # Executes one init-script line the way kd would: .echo prints,
@@ -514,6 +541,14 @@ function Invoke-MockKdScriptLine {
         Add-MockKdLogLine -Line ('kd> ' + $t)
         $script:mockBpCount++
         Add-MockKdLogLine -Line ('Breakpoint {0} created (deferred)' -f $script:mockBpCount)
+        # Round 36: log the command as kd stores it, after the
+        # C-style unescape of the quoted string -- the `bl` echo of
+        # a real session. A probe path written with single
+        # backslashes arrives here with none left.
+        if ($t -match '^bu\s+(\S+)\s+"(.*)"$') {
+            $stored = Convert-MockKdBreakpointCommand -Command $Matches[2]
+            Add-MockKdLogLine -Line ('MOCK-BP-STORED: bu {0} "{1}"' -f $Matches[1], $stored)
+        }
         return $false
     }
     if ($t -eq 'bl') {
