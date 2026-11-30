@@ -555,6 +555,19 @@ Describe 'clean .reg patches' {
         $text | Should -Not -Match '"TargetOS"="X:\\\\Windows"'
         $text | Should -Match 'PE-SOFT\\Microsoft\\SystemCertificates\\MY'
     }
+
+    It '50-clean-certstore.reg gives MY the Certificates/CRLs/CTLs store subkeys (round 35)' {
+        # Round 35 (r35-diag/mechanism-note.md §6): the live MY key
+        # is opened by CertOpenStore on the non-WinPE branch. A real
+        # (empty) Windows MY store carries Certificates / CRLs / CTLs
+        # subkeys; the bare empty MY key leaves CertOpenStore facing
+        # a store with no subkey structure at all. All three are
+        # empty on purpose -- no real certificate is needed.
+        $text = $script:RegTexts['50-clean-certstore.reg']
+        foreach ($sub in 'Certificates', 'CRLs', 'CTLs') {
+            $text | Should -Match ('PE-SOFT\\Microsoft\\SystemCertificates\\MY\\' + $sub)
+        }
+    }
 }
 
 Describe 'clean data files' {
@@ -678,6 +691,25 @@ Describe 'clean app auto-discovery' {
         $script:CleanScriptText | Should -Not -Match 'reg\.exe delete "HKLM\\\$tempKey"'
         $script:CleanScriptText | Should -Match 'Mount-RegistryHive -HiveFile \$targetHive -KeyName \$verifyKey'
         $script:CleanScriptText | Should -Not -Match 'SOFTWARE\\\$verifyKey'
+    }
+
+    It 'builds the target hive MY store with Certificates/CRLs/CTLs subkeys and drops the self-verification log files (round 35)' {
+        # Round 35 (r35-diag/mechanism-note.md §6): the target hive's
+        # MY store gets the same Certificates / CRLs / CTLs structure
+        # as the live MY key (a real empty Windows MY store carries
+        # all three); and the self-verification reg load leaves
+        # software.LOG1 / .LOG2 / GUID-named .TM.blf /
+        # .TMContainer*.regtrans-ms next to the saved hive -- they
+        # must be removed before capture so the WIM carries only the
+        # pristine hive file.
+        $script:CleanScriptText | Should -Match "'Certificates', 'CRLs', 'CTLs'"
+        $script:CleanScriptText | Should -Match 'reg.exe add'
+        $script:CleanScriptText | Should -Match 'storeSubKey'
+        $script:CleanScriptText | Should -Match 'self-verification log artifact'
+        $script:CleanScriptText | Should -Match 'Get-ChildItem -LiteralPath'
+        $script:CleanScriptText | Should -Match 'targetDir'
+        $script:CleanScriptText | Should -Match "Name -ne 'software'"
+        $script:CleanScriptText | Should -Match 'Remove-Item -LiteralPath'
     }
 
     It 'discovers office and chrome (and only them) from the app/ tree' {

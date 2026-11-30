@@ -2196,6 +2196,21 @@ function Write-CleanKdInitScript {
     $ntTerminateFragments += '.echo *** LSAERR LAST ***'
     $ntTerminateFragments += '.catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }'
     $ntTerminateFragments += '.catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }'
+    # Round 35: ask the target registry whether the kernel created
+    # MiniNT. The BCD sets winpe=Yes (element 26000022, verified
+    # against the r155 ISO), so MiniNT should exist and lsass should
+    # take the WinPE branch -- but that is inferred from the BCD,
+    # not observed live. This probe makes the next kd.log say which
+    # branch ran. TargetSoftware is NOT probed on purpose:
+    # FindAllCertificatesByOidValue unloads it before returning, so
+    # it is always absent by the time lsass exits and cannot
+    # distinguish a RegLoadKeyWinPE failure from success
+    # (r35-diag/mechanism-note.md section 6). The init script stays
+    # 10 lines: these are fragments inside the breakpoint command,
+    # not new script lines. .catch keeps a missing !reg extension
+    # (or a locked registry) from swallowing the trailing `g`.
+    $ntTerminateFragments += '.echo *** MININT ***'
+    $ntTerminateFragments += '.catch { !reg querykey \REGISTRY\MACHINE\SYSTEM\ControlSet001\Control\MiniNT }'
     $ntTerminateFragments += 'g'
     $ntTerminateCommand = 'bu nt!NtTerminateProcess "' + ($ntTerminateFragments -join '; ') + '"'
     $initLines = @(

@@ -1610,6 +1610,16 @@ function Invoke-CleanTargetHiveStep {
     # bare HKLM name). Level-by-level creation cannot fix it --
     # pre-creating the parent is itself a reg add directly under
     # HKLM. HKCU top-level creation works, so this is HKLM-specific.
+    # Round 35: the MY store gets its standard subkeys
+    # (Certificates / CRLs / CTLs, all empty -- a real empty Windows
+    # MY store carries them), and the self-verification log siblings
+    # (software.LOG1 / .LOG2 / GUID-named .TM.blf /
+    # .TMContainer*.regtrans-ms) are removed before capture, so the
+    # WIM carries only the pristine hive file. The r34 inputs were
+    # all verified present in r155 (target hive file, TargetOS,
+    # live MY key) yet lsass still returned 0xC0070002, so the
+    # failure is in a runtime step of the WinPE branch, not in a
+    # missing input (r35-diag/mechanism-note.md).
     [CmdletBinding()]
     param()
 
@@ -1630,6 +1640,20 @@ function Invoke-CleanTargetHiveStep {
         if (($LASTEXITCODE -ne 0) -or (Test-CleanRegOutputHasError -RegOutput $addOutput)) {
             throw [System.InvalidOperationException]::new(
                 ("reg add $tempRoot\Microsoft\SystemCertificates\MY failed (exit {0}): {1}" -f $LASTEXITCODE, $addOutput.Trim()))
+        }
+        # Round 35: the store's standard subkeys. A real (empty)
+        # Windows MY store carries Certificates / CRLs / CTLs; the
+        # bare empty MY key leaves CertOpenStore facing a store with
+        # no subkey structure at all. All three are empty on purpose
+        # -- no real certificate is needed, only the structure
+        # (r35-diag/mechanism-note.md section 6). Same shape as the
+        # live MY key in 50-clean-certstore.reg.
+        foreach ($storeSubKey in 'Certificates', 'CRLs', 'CTLs') {
+            $subOutput = & reg.exe add "$tempRoot\Microsoft\SystemCertificates\MY\$storeSubKey" /f 2>&1 | Out-String
+            if (($LASTEXITCODE -ne 0) -or (Test-CleanRegOutputHasError -RegOutput $subOutput)) {
+                throw [System.InvalidOperationException]::new(
+                    ("reg add $tempRoot\Microsoft\SystemCertificates\MY\$storeSubKey failed (exit {0}): {1}" -f $LASTEXITCODE, $subOutput.Trim()))
+            }
         }
         # reg save writes the subtree rooted at the temp key as a
         # hive file; RegLoadKeyWinPE later mounts it as
@@ -1657,6 +1681,23 @@ function Invoke-CleanTargetHiveStep {
         }
         finally {
             Dismount-RegistryHive -KeyName $verifyKey
+        }
+
+        # Round 35: the self-verification reg load created the
+        # hive's transaction logs next to the saved file
+        # (software.LOG1 / software.LOG2 and the GUID-named .TM.blf
+        # / .TMContainer*.regtrans-ms files -- r155 boot.wim
+        # listing). reg save never writes them; they are recovery
+        # artifacts of the verification load. Remove them so the WIM
+        # carries only the pristine hive file -- at boot
+        # RegLoadKeyWinPE loads this file, and a hive with stale
+        # transaction logs next to it is an untested runtime variable
+        # (r35-diag/mechanism-note.md section 6). This directory
+        # holds only the target hive (nothing else writes to
+        # MICPE\system32\config), so every sibling is a log.
+        foreach ($sibling in @(Get-ChildItem -LiteralPath $targetDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'software' })) {
+            Remove-Item -LiteralPath $sibling.FullName -Force
+            Write-SubStep ("target hive: removed self-verification log artifact {0}" -f $sibling.Name)
         }
     }
     finally {
