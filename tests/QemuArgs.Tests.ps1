@@ -7858,6 +7858,46 @@ Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1
 Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8))'
 
 '@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+
+        # Round 33: a `du` message longer than 32 characters is
+        # printed on two lines (WinDbg wraps at 32 UTF-16 chars,
+        # 0x40 bytes apart) -- this is the VERBATIM shape of the
+        # r32 live log: entry 0's status is the measured
+        # 0xC0070002 (3221684226) and its message is split as
+        # "LsapCheckIfMachineIsSecureByDefa" + "ult failed".
+        # Entry 1 is exactly 32 chars, so `du` prints it plus an
+        # empty continuation line (""), which must not corrupt
+        # the message. The parser must join the continuation
+        # lines into one message.
+        $script:r33KdLogDuSplit = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 3 = 00000000`00000003
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3221684226 = 00000000`c0070002
+00000265`96211d30  "LsapCheckIfMachineIsSecureByDefa"
+00000265`96211d70  "ult failed"
+*** LSAERR 1 ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+00000231`c3282fa8  ""
+*** LSAERR 2 ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+*** LSAERR LAST ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
     }
 
     AfterAll {
@@ -8033,6 +8073,31 @@ Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) 
         $parsed.DeadProcess | Should -Be 'lsass.exe'
     }
 
+    It 'joins a du message split across two lines (round 33)' {
+        # Round 32's verdict showed only the first 32 characters
+        # of entry 0's message ("LsapCheckIfMachineIsSecureByDefa")
+        # because the parser took only the first quoted `du` line.
+        # WinDbg's `du` wraps a message longer than 32 UTF-16
+        # chars onto a continuation line (0x40 bytes later), and a
+        # message of exactly 32 chars gets an empty continuation
+        # line (""). The parser must join all continuation lines
+        # of one `du` into a single message. Fixture values are
+        # the verbatim r32 live log (entry 0 status 0xC0070002).
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r33KdLogDuSplit -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 3
+        $parsed.LsaErrorEntries.Count | Should -Be 3
+        $parsed.LsaErrorEntries[0].Status | Should -Be 3221684226
+        $parsed.LsaErrorEntries[0].Message | Should -Be 'LsapCheckIfMachineIsSecureByDefault failed'
+        $parsed.LsaErrorEntries[1].Status | Should -Be 3221225473
+        $parsed.LsaErrorEntries[1].Message | Should -Be 'LsapDbInitializeServer(1) failed'
+        $parsed.LsaErrorEntries[2].Status | Should -Be 3221225473
+        $parsed.LsaErrorEntries[2].Message | Should -Be 'LsapInitLsa failed'
+        $parsed.LsaErrorStatus | Should -Be 3221225473
+        $parsed.LsaErrorMessage | Should -Be 'LsapInitLsa failed'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+    }
+
     It 'names the dead process and the LSA error without any shutdown hit (round 32)' {
         # Round 31's truncation shape: lsass exited, the LSA
         # history was read, but the KD log ends before wininit's
@@ -8176,6 +8241,22 @@ Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) 
         $log = Join-Path $script:r32Work 'grace-timeout.log'
         @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
         Wait-CleanKdShutdown -KdLogPath $log -TimeoutSec 3 -PollIntervalSec 1 | Should -BeFalse
+    }
+
+    It 'shutdown grace wait prints an explicit line when it triggers (round 33)' {
+        # Round 32's check record could only infer the wait ran from
+        # 46 quiet seconds in the job log. The wait now prints one
+        # line when it triggers (lsass exited, no shutdown hit yet),
+        # stating the trigger and the wait budget, so the next
+        # round's checker can confirm it ran from the job log.
+        # Write-Host writes to the Information stream (6) in
+        # PowerShell 5+, so 6>&1 captures the line; the $false
+        # return value rides along and is ignored by the match.
+        $log = Join-Path $script:r32Work 'grace-logline.log'
+        @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
+        $out = Wait-CleanKdShutdown -KdLogPath $log -TimeoutSec 2 -PollIntervalSec 1 6>&1
+        ($out -join "`n") | Should -Match 'shutdown grace wait: lsass exited, no NTSHUTDOWNSYSTEM/HALPPOWERWRITERESETCOMMAND hit yet'
+        ($out -join "`n") | Should -Match 'waiting up to 2s, poll every 1s'
     }
 
     It 'lsass exit detection needs a PROCESS EXIT block naming lsass (round 32)' {

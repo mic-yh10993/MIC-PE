@@ -4132,9 +4132,22 @@ function ConvertFrom-CleanKdLog {
                     $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
                     continue
                 }
-                if ($null -eq $msg) {
-                    $qm = [regex]::Match($lines[$j], '"([^"]+)"')
-                    if ($qm.Success) { $msg = $qm.Groups[1].Value }
+                # Round 33: `du` wraps a message longer than 32
+                # UTF-16 chars onto a continuation line (0x40
+                # bytes later), each chunk in its own quotes --
+                # the first line alone truncates the message
+                # (r32: entry 0 showed only
+                # "LsapCheckIfMachineIsSecureByDefa"). Join every
+                # `du` output line in this block into one
+                # message; a message of exactly 32 chars prints
+                # an empty continuation (""), which appends
+                # nothing. Only address-prefixed `du` lines
+                # match, so Evaluate lines and "Couldn't resolve
+                # error" lines never contribute.
+                $duMatch = [regex]::Match($lines[$j], '^\s*[0-9a-fA-F`]+\s+"([^"]*)"\s*$')
+                if ($duMatch.Success) {
+                    if ($null -eq $msg) { $msg = $duMatch.Groups[1].Value }
+                    else { $msg += $duMatch.Groups[1].Value }
                 }
             }
             if ($evals.Count -ge 1) {
@@ -4182,9 +4195,22 @@ function ConvertFrom-CleanKdLog {
                     $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
                     continue
                 }
-                if ($null -eq $msg) {
-                    $qm = [regex]::Match($lines[$j], '"([^"]+)"')
-                    if ($qm.Success) { $msg = $qm.Groups[1].Value }
+                # Round 33: `du` wraps a message longer than 32
+                # UTF-16 chars onto a continuation line (0x40
+                # bytes later), each chunk in its own quotes --
+                # the first line alone truncates the message
+                # (r32: entry 0 showed only
+                # "LsapCheckIfMachineIsSecureByDefa"). Join every
+                # `du` output line in this block into one
+                # message; a message of exactly 32 chars prints
+                # an empty continuation (""), which appends
+                # nothing. Only address-prefixed `du` lines
+                # match, so Evaluate lines and "Couldn't resolve
+                # error" lines never contribute.
+                $duMatch = [regex]::Match($lines[$j], '^\s*[0-9a-fA-F`]+\s+"([^"]*)"\s*$')
+                if ($duMatch.Success) {
+                    if ($null -eq $msg) { $msg = $duMatch.Groups[1].Value }
+                    else { $msg += $duMatch.Groups[1].Value }
                 }
             }
             if ($evals.Count -ge 1) {
@@ -4216,9 +4242,22 @@ function ConvertFrom-CleanKdLog {
                     $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
                     continue
                 }
-                if ($null -eq $msg) {
-                    $qm = [regex]::Match($lines[$j], '"([^"]+)"')
-                    if ($qm.Success) { $msg = $qm.Groups[1].Value }
+                # Round 33: `du` wraps a message longer than 32
+                # UTF-16 chars onto a continuation line (0x40
+                # bytes later), each chunk in its own quotes --
+                # the first line alone truncates the message
+                # (r32: entry 0 showed only
+                # "LsapCheckIfMachineIsSecureByDefa"). Join every
+                # `du` output line in this block into one
+                # message; a message of exactly 32 chars prints
+                # an empty continuation (""), which appends
+                # nothing. Only address-prefixed `du` lines
+                # match, so Evaluate lines and "Couldn't resolve
+                # error" lines never contribute.
+                $duMatch = [regex]::Match($lines[$j], '^\s*[0-9a-fA-F`]+\s+"([^"]*)"\s*$')
+                if ($duMatch.Success) {
+                    if ($null -eq $msg) { $msg = $duMatch.Groups[1].Value }
+                    else { $msg += $duMatch.Groups[1].Value }
                 }
             }
             if ($evals.Count -ge 1) {
@@ -4628,6 +4667,7 @@ function Wait-CleanKdShutdown {
     )
     if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
     $deadline = (Get-Date) + [TimeSpan]::FromSeconds($TimeoutSec)
+    $waitLogged = $false
     while ($true) {
         $hit = $false
         try {
@@ -4647,6 +4687,20 @@ function Wait-CleanKdShutdown {
         # booting, so waiting would burn the timeout.
         if (-not (Test-CleanKdLsassExited -KdLogPath $KdLogPath)) { return $false }
         if ((Get-Date) -ge $deadline) { return $false }
+        # Round 33: one explicit line when the wait is actually
+        # triggered (lsass exited, no shutdown hit yet), so the
+        # check record can confirm the wait ran instead of
+        # inferring it from a silent gap in the job log (round
+        # 32: 46 quiet seconds). The line prints once, on the
+        # first poll, and states the trigger plus the wait
+        # budget; the waited duration is measurable from the
+        # job-log timestamps around it, and the outcome (hit
+        # landed / timed out) is in the kd.log marker and the
+        # verdict that follow.
+        if (-not $waitLogged) {
+            Write-Host ("shutdown grace wait: lsass exited, no NTSHUTDOWNSYSTEM/HALPPOWERWRITERESETCOMMAND hit yet -- waiting up to {0}s, poll every {1}s" -f $TimeoutSec, $PollIntervalSec)
+            $waitLogged = $true
+        }
         Start-Sleep -Seconds $PollIntervalSec
     }
 }

@@ -38,9 +38,11 @@
                   rewritten System32\icsxml\StartAllBack.xml.
       4. registry mount the staging hives and import the clean .reg patches
                   (10-clean-boot, 20-clean-start11, 30-clean-author,
-                  40-clean-startallback) at CI build time -- never inside
-                  the running PE -- then enable the built-in Administrator
-                  (RID 500) in the staging SAM and write unattend.xml.
+                  40-clean-startallback, 50-clean-certstore) at CI build
+                  time -- never inside the running PE -- then enable the
+                  built-in Administrator (RID 500) in the staging SAM
+                  and write unattend.xml. The target SOFTWARE hive for
+                  lsass (round 33) is built right after the read-back.
       5. capture  capture the staging tree into a fresh boot.wim
                   (wimlib-imagex capture, LZX, --boot, integrity table).
       6. iso      place the new boot.wim in the media tree, drop
@@ -1516,7 +1518,7 @@ function Invoke-CleanRegistryStep {
         [string[]] $AppRegFiles = @()
     )
 
-    $regFiles = @('10-clean-boot.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg') |
+    $regFiles = @('10-clean-boot.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg', '50-clean-certstore.reg') |
         ForEach-Object { Join-Path $regDirPath $_ }
     foreach ($regFile in $regFiles) {
         Assert-PathExists -Path $regFile -Label "registry patch $(Split-Path -Leaf $regFile)"
@@ -1570,6 +1572,93 @@ function Invoke-CleanRegistryStep {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'src\build\data\unattend.xml') `
         -Destination (Join-Path $paths.Staging 'Windows\System32\unattend.xml') -Force
     Assert-PathExists -Path (Join-Path $paths.Staging 'Windows\System32\unattend.xml') -Label 'staged unattend.xml'
+}
+
+function Invoke-CleanTargetHiveStep {
+    # Round 33: build the minimal target SOFTWARE hive that
+    # RegLoadKeyWinPE loads at boot (see 50-clean-certstore.reg
+    # and r33-diag/mechanism-note.md §6). LsapCheckIfMachineIsSecureByDefault
+    # fails 0xC0070002 (HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+    # when it cannot open the machine MY certificate store: on a
+    # WinPE host it reads RecoveryEnvironment\TargetOS (now
+    # X:\MICPE) and loads <TargetOS>\system32\config\software as
+    # HKLM\TargetSoftware, then opens
+    # TargetSoftware\Microsoft\SystemCertificates\MY. The hive
+    # contains only that empty MY key -- a few KB, generated here
+    # with native reg.exe on the CI runner (reg add / reg save),
+    # never a copy of the live staging SOFTWARE hive (which is
+    # already loaded at boot and cannot be loaded again -- pointing
+    # TargetOS at X:\Windows would only trade one error for
+    # another). An empty MY store is enough: no certificate found
+    # returns CRYPT_E_NOT_FOUND, IsJoined returns S_FALSE, and
+    # LsapCheckIfMachineIsSecureByDefault moves on to the VBS /
+    # domain checks. Runs after the registry step (TargetOS must
+    # be in the staged SOFTWARE hive first) and before capture.
+    # Self-verification: the saved hive is loaded under a
+    # temporary key and the MY subkey is queried; any failure
+    # throws -- this is a build input, not a read-back, so a
+    # missing MY key fails the build instead of reproducing the
+    # exact 0xC0070002 this round is fixing.
+    [CmdletBinding()]
+    param()
+
+    $targetDir = Join-Path $paths.Staging 'MICPE\system32\config'
+    $targetHive = Join-Path $targetDir 'software'
+    $tempKey = "MICPE_BUILD_TARGETSW_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $verifyKey = "MICPE_BUILD_TARGETSW_VERIFY_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+
+    Write-Step 'building the minimal target SOFTWARE hive (round 33: lsass MY certificate store)'
+    $null = New-Item -ItemType Directory -Path $targetDir -Force
+    try {
+        # reg add creates the intermediate keys; /f suppresses the
+        # prompt. The key is empty on purpose -- no certificate is
+        # needed, only the store infrastructure.
+        $addOutput = & reg.exe add "HKLM\$tempKey\Microsoft\SystemCertificates\MY" /f 2>&1 | Out-String
+        if (($LASTEXITCODE -ne 0) -or (Test-CleanRegOutputHasError -RegOutput $addOutput)) {
+            throw [System.InvalidOperationException]::new(
+                ("reg add HKLM\$tempKey\Microsoft\SystemCertificates\MY failed (exit {0}): {1}" -f $LASTEXITCODE, $addOutput.Trim()))
+        }
+        # reg save writes the subtree rooted at the temp key as a
+        # hive file; RegLoadKeyWinPE later mounts it as
+        # HKLM\TargetSoftware, so its root maps to TargetSoftware
+        # and the MY key lands at TargetSoftware\Microsoft\
+        # SystemCertificates\MY. /y overwrites without prompting.
+        $saveOutput = & reg.exe save "HKLM\$tempKey" $targetHive /y 2>&1 | Out-String
+        if (($LASTEXITCODE -ne 0) -or (Test-CleanRegOutputHasError -RegOutput $saveOutput)) {
+            throw [System.InvalidOperationException]::new(
+                ("reg save HKLM\$tempKey to $targetHive failed (exit {0}): {1}" -f $LASTEXITCODE, $saveOutput.Trim()))
+        }
+        Assert-PathExists -Path $targetHive -Label 'staged target SOFTWARE hive'
+        Write-SubStep ("target hive: {0} bytes at MICPE\system32\config\software (TargetOS X:\MICPE)" -f (Get-Item -LiteralPath $targetHive).Length)
+
+        # Self-verification: load the saved hive under a throwaway
+        # key and query the MY subkey -- the exact open
+        # RegLoadKeyWinPE + CertOpenStore will do at boot, minus
+        # the certificate lookup. A hive that loads but has no MY
+        # key fails here, not in the QEMU run.
+        Mount-RegistryHive -HiveFile $targetHive -KeyName $verifyKey
+        try {
+            $myStore = Get-RegistryKeyValues -KeyName $verifyKey -SubKey 'Microsoft\SystemCertificates\MY'
+            Assert-True -Condition ($null -ne $myStore) -Message "self-verification: Microsoft\SystemCertificates\MY is missing in the saved target hive $targetHive"
+            Write-SubStep 'target hive self-verification: Microsoft\SystemCertificates\MY present'
+        }
+        finally {
+            Dismount-RegistryHive -KeyName $verifyKey
+        }
+    }
+    finally {
+        # The temp key is a build-time scratch key -- always remove
+        # it, even when the save or the verification threw, so a
+        # failed run leaves no HKLM litter on the runner. A plain
+        # reg delete, not unload: the key was created with reg add,
+        # never loaded as a hive. A failed delete is only a warning
+        # -- the key is harmless runner litter, not a build input.
+        $null = & reg.exe delete "HKLM\$tempKey" /f 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "could not delete scratch key HKLM\$tempKey (exit $LASTEXITCODE); it is harmless build litter on the runner"
+        }
+    }
+    Write-Step 'built the minimal target SOFTWARE hive (round 33)'
 }
 
 function Assert-ReadBack {
@@ -1715,6 +1804,21 @@ function Assert-CleanRegistry {
         $currentVersion = Get-RegistryKeyValues -KeyName 'PE-SOFT' -SubKey 'Microsoft\Windows NT\CurrentVersion'
         Assert-ReadBack -Condition ($currentVersion['RegisteredOwner'] -eq 'SYSTEM-Intel-MIC') -Message "read-back: RegisteredOwner is '$($currentVersion['RegisteredOwner'])', expected SYSTEM-Intel-MIC"
         Assert-ReadBack -Condition ($currentVersion['SystemRoot'] -eq 'X:\Windows') -Message "read-back: SystemRoot is '$($currentVersion['SystemRoot'])', expected X:\Windows"
+
+        # Round 33: the device-certificate store infrastructure
+        # for lsass (50-clean-certstore.reg). RecoveryEnvironment\
+        # TargetOS tells RegLoadKeyWinPE which target hive to load
+        # as HKLM\TargetSoftware; SystemCertificates\MY must exist
+        # -- an empty key reads back as an empty hashtable, not
+        # $null, so a $null result means the key itself is missing.
+        $recoveryEnv = Get-RegistryKeyValues -KeyName 'PE-SOFT' -SubKey 'Microsoft\RecoveryEnvironment'
+        Assert-ReadBack -Condition ($null -ne $recoveryEnv) -Message 'read-back: PE-SOFT Microsoft\RecoveryEnvironment is missing'
+        Assert-ReadBack -Condition ($recoveryEnv['TargetOS'] -eq 'X:\MICPE') -Message "read-back: RecoveryEnvironment TargetOS is '$($recoveryEnv['TargetOS'])', expected X:\MICPE"
+        $myStore = Get-RegistryKeyValues -KeyName 'PE-SOFT' -SubKey 'Microsoft\SystemCertificates\MY'
+        Assert-ReadBack -Condition ($null -ne $myStore) -Message 'read-back: PE-SOFT Microsoft\SystemCertificates\MY is missing'
+        # Round 17: print the actual values -- a silent success
+        # leaves no evidence in the log.
+        Write-SubStep "read-back: RecoveryEnvironment TargetOS is '$($recoveryEnv['TargetOS'])', SystemCertificates\MY present"
 
         $loader = Get-RegistryKeyValues -KeyName 'PE-SOFT' -SubKey 'Classes\CLSID\{117E3954-5034-453A-A18B-7B79493646E6}\InprocServer32'
         Assert-ReadBack -Condition ($null -ne $loader) -Message 'read-back: StartAllBack loader CLSID is missing'
@@ -1982,6 +2086,11 @@ $apps = Invoke-CleanAppStep
 $seed = Invoke-CleanSamSeedStep -StagingDir $paths.Staging
 Invoke-CleanRegistryStep -AppRegFiles $apps.RegFiles
 Assert-CleanRegistry -AppNames $apps.Names
+# Round 33: the minimal target SOFTWARE hive for lsass (the
+# RecoveryEnvironment\TargetOS value read back above must point
+# at a hive file that exists -- the step builds it and self-verifies
+# it). Runs after the registry step and before capture.
+Invoke-CleanTargetHiveStep
 Invoke-CleanWimBootStep -StagingDir $paths.Staging -PeDonorWim $base.BootWim -WimlibPath $WimlibPath
 Assert-BootCritical -ImageRoot $paths.Staging
 $capturedBootWim = Invoke-CleanCaptureStep

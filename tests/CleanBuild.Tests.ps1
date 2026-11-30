@@ -163,8 +163,8 @@ Describe 'Build-CleanPe.ps1 pipeline' {
         $script:CleanScriptText | Should -Match 'Start11Config\.exe'
     }
 
-    It 'imports the four clean .reg patches and enables MICPE in the staging SAM (round 42: the logon account is MICPE, RID 1000)' {
-        foreach ($reg in '10-clean-boot\.reg', '20-clean-start11\.reg', '30-clean-author\.reg', '40-clean-startallback\.reg') {
+    It 'imports the five clean .reg patches and enables MICPE in the staging SAM (round 42: the logon account is MICPE, RID 1000)' {
+        foreach ($reg in '10-clean-boot\.reg', '20-clean-start11\.reg', '30-clean-author\.reg', '40-clean-startallback\.reg', '50-clean-certstore\.reg') {
             $script:CleanScriptText | Should -Match $reg
         }
         $script:CleanScriptText | Should -Match 'Invoke-RegistryScript'
@@ -172,6 +172,9 @@ Describe 'Build-CleanPe.ps1 pipeline' {
         $script:CleanScriptText | Should -Match "-AccountName 'MICPE'"
         $script:CleanScriptText | Should -Match "-RidHex '000003E8'"
         $script:CleanScriptText | Should -Match 'Assert-CleanRegistry'
+        # Round 33: the target SOFTWARE hive for lsass is built
+        # after the registry step and before capture.
+        $script:CleanScriptText | Should -Match 'Invoke-CleanTargetHiveStep'
     }
 
     It 'fails the build if the staging SAM is still empty after the seed step (round 42: the seed step guarantees a populated SAM)' {
@@ -277,6 +280,19 @@ Describe 'Build-CleanPe.ps1 pipeline' {
         $readBack | Should -Match "AutoReboot.*-eq '0x0'"
     }
 
+    It 'reads back the RecoveryEnvironment TargetOS and the MY certificate store (round 33)' {
+        # Round 33: LsapCheckIfMachineIsSecureByDefault failed
+        # 0xC0070002 because the MY certificate store infrastructure
+        # was missing. The read-back must verify TargetOS points at
+        # the staged target hive (X:\MICPE) and the MY key exists
+        # (empty is fine -- an empty key reads back as an empty
+        # hashtable, not $null, so the check is $null -ne $myStore).
+        $readBack = ($script:CleanScriptText -split 'function Assert-CleanRegistry')[1] -split 'function Invoke-CleanCaptureStep' | Select-Object -First 1
+        $readBack | Should -Match ([regex]::Escape('Microsoft\RecoveryEnvironment'))
+        $readBack | Should -Match "TargetOS.*-eq 'X:\\MICPE'"
+        $readBack | Should -Match ([regex]::Escape('Microsoft\SystemCertificates\MY'))
+    }
+
     It 'captures the staging tree into a fresh boot.wim and packages a boot.wim-only ISO' {
         $script:CleanScriptText | Should -Match 'New-WimCapture'
         $script:CleanScriptText | Should -Match 'Set-WimBootIndex'
@@ -328,7 +344,7 @@ Describe 'New-WimCapture' {
 Describe 'clean .reg patches' {
     BeforeAll {
         $script:RegTexts = @{}
-        foreach ($name in '10-clean-boot.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg') {
+        foreach ($name in '10-clean-boot.reg', '20-clean-start11.reg', '30-clean-author.reg', '40-clean-startallback.reg', '50-clean-certstore.reg') {
             $path = Join-Path $script:RegDir $name
             $bytes = [System.IO.File]::ReadAllBytes($path)
             # UTF-16LE BOM
@@ -338,7 +354,7 @@ Describe 'clean .reg patches' {
         }
     }
 
-    It 'all four patches exist and start with the registry editor header' {
+    It 'all five patches exist and start with the registry editor header' {
         foreach ($name in $script:RegTexts.Keys) {
             $script:RegTexts[$name] | Should -Match '^Windows Registry Editor Version 5\.00'
         }
@@ -519,6 +535,26 @@ Describe 'clean .reg patches' {
         # The dangling LocalizedString (nonexistent StartIsBack64.dll) is dropped.
         $text | Should -Not -Match '"LocalizedString"'
     }
+
+    It '50-clean-certstore.reg points TargetOS at X:\MICPE and adds the empty MY certificate store (round 33)' {
+        # Round 32's LSA error history: LsapCheckIfMachineIsSecureByDefault
+        # failed 0xC0070002 (ERROR_FILE_NOT_FOUND) because the machine MY
+        # certificate store infrastructure was missing. On a WinPE host
+        # RegLoadKeyWinPE reads TargetOS and loads that target's offline
+        # SOFTWARE hive as HKLM\TargetSoftware; on a non-WinPE host the
+        # live SOFTWARE hive's MY key is opened directly. An empty MY key
+        # is enough -- no real certificate is needed (see the .reg header
+        # comment and r33-diag/mechanism-note.md §6).
+        $text = $script:RegTexts['50-clean-certstore.reg']
+        $text | Should -Match 'PE-SOFT\\Microsoft\\RecoveryEnvironment'
+        # REG_SZ backslashes are doubled in the .reg file, so the stored
+        # value is X:\MICPE -- the staged target hive's directory.
+        $text | Should -Match '"TargetOS"="X:\\\\MICPE"'
+        # TargetOS must NOT point at the live hive: it is already loaded
+        # and cannot be loaded again.
+        $text | Should -Not -Match '"TargetOS"="X:\\\\Windows"'
+        $text | Should -Match 'PE-SOFT\\Microsoft\\SystemCertificates\\MY'
+    }
 }
 
 Describe 'clean data files' {
@@ -602,6 +638,22 @@ Describe 'clean app auto-discovery' {
         # The app step reuses the payload join + verify + install.bat.
         $script:CleanScriptText | Should -Match 'Get-AppPackageArchive'
         $script:CleanScriptText | Should -Match 'Invoke-ComponentInstall'
+    }
+
+    It 'runs the target hive step after the registry read-back and before capture (round 33)' {
+        # The bare call site (no arguments) is a line of its own in
+        # the dispatch section; the function definition is
+        # 'function Invoke-CleanTargetHiveStep', so the newline
+        # prefix keeps IndexOf off the definition.
+        $targetHiveAt = $script:CleanScriptText.IndexOf("`nInvoke-CleanTargetHiveStep")
+        $assertAt = $script:CleanScriptText.IndexOf('Assert-CleanRegistry -AppNames')
+        $captureAt = $script:CleanScriptText.IndexOf('$capturedBootWim = Invoke-CleanCaptureStep')
+        $targetHiveAt | Should -BeGreaterThan 0
+        # TargetOS must be in the staged SOFTWARE hive before the
+        # hive it points at is built.
+        $targetHiveAt | Should -BeGreaterThan $assertAt
+        # The hive file must be in staging when boot.wim is captured.
+        $targetHiveAt | Should -BeLessThan $captureAt
     }
 
     It 'discovers office and chrome (and only them) from the app/ tree' {
