@@ -80,7 +80,13 @@
 #     now show Teb 0 to match), and the `bl` listing in
 #     Add-MockKdWininitLoad gains breakpoint 5
 #     (nt!NtTerminateProcess) with the round 29 PspExitProcess
-#     command text.
+#     command text. Round 30: both reads go through
+#     `.catch { ? poi(poi(@$thread+0xf0)+0x68) }` (`@$thread` is
+#     the ETHREAD in kernel mode, _KTHREAD.Teb is 0xF0,
+#     _TEB.LastErrorValue is 0x68) -- `@teb` is not usable in a
+#     kernel-mode breakpoint command (round 29: `Bad register
+#     error`, guest frozen because the error terminated the whole
+#     command program and `g` never ran).
 #   -ntterminate    : once the init script has run, append a fake
 #     *** NTTERMINATE HIT *** block BEFORE the process-exit
 #     sequence -- the NtTerminateProcess hit precedes the
@@ -89,11 +95,22 @@
 #     the thread is still alive and its Teb is a real address.
 #     The block is `!thread` (Owning Process csrss.exe) then the
 #     three `?` lines in order: @rcx = -1 (self-termination),
-#     @rdx = 0xC0000001 (the exit code), poi(@teb+0x68) =
-#     0xC0000225. That LastErrorValue is a SYNTHETIC example value
-#     chosen for the parser test -- it is NOT a measured failure.
-#     Fires BEFORE -processexit at both call sites. Use together
-#     with -processexit (the full chain).
+#     @rdx = 0xC0000001 (the exit code), poi(poi(@$thread+0xf0)
+#     +0x68) = 0xC0000225. That LastErrorValue is a SYNTHETIC
+#     example value chosen for the parser test -- it is NOT a
+#     measured failure. Round 30: the parser records this block
+#     but no longer takes its value -- only lsass + exit
+#     0xC0000001 counts. Fires BEFORE -processexit at both call
+#     sites. Use together with -processexit (the full chain).
+#   -ntterminatebadread : once the init script has run, append a
+#     fake *** NTTERMINATE HIT *** block whose read FAILS -- the
+#     caller is a kernel thread (Teb 0), so the
+#     `poi(poi(@$thread+0xf0)+0x68)` read inside `.catch`
+#     prints `Memory access error` and the session MUST
+#     continue (the `.catch` wrapper guarantees `g` runs).
+#     Only two Evaluate lines exist; the parser must record the
+#     block with a null value instead of dropping it. Fires
+#     BEFORE -processexit at both call sites.
 # Default (no flags): the round 18 behaviour -- the target never
 # breaks in on its own, so without a '.break' on stdin the -c script
 # never runs and no KD-INIT marker ever appears.
@@ -112,6 +129,7 @@ $panicHit = $false
 $wininitLoad = $false
 $processExit = $false
 $ntTerminate = $false
+$ntTerminateBadRead = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-logo' -and ($i + 1) -lt $args.Count) { $logo = $args[$i + 1] }
     if ($args[$i] -eq '-c' -and ($i + 1) -lt $args.Count) {
@@ -127,6 +145,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-wininitload') { $wininitLoad = $true }
     if ($args[$i] -eq '-processexit') { $processExit = $true }
     if ($args[$i] -eq '-ntterminate') { $ntTerminate = $true }
+    if ($args[$i] -eq '-ntterminatebadread') { $ntTerminateBadRead = $true }
 }
 if (-not $logo) { exit 1 }
 
@@ -143,6 +162,7 @@ $script:mockPanicHitEmitted = $false
 $script:mockWininitLoadEmitted = $false
 $script:mockProcessExitEmitted = $false
 $script:mockNtTerminateEmitted = $false
+$script:mockNtTerminateBadReadEmitted = $false
 
 function Add-MockKdWininitLoad {
     # Round 23: a fake wininit.exe load event -- the `sxe
@@ -163,9 +183,9 @@ function Add-MockKdWininitLoad {
     Add-MockKdLogLine -Line '     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
     Add-MockKdLogLine -Line '     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
     Add-MockKdLogLine -Line '     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; .echo *** LASTERROR ***; ? poi(@teb+0x68); g"'
+    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; .echo *** LASTERROR ***; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; g"'
     Add-MockKdLogLine -Line '     4 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
-    Add-MockKdLogLine -Line '     5 e Disable Clear  fffff803`3a9f5000     0001 (0001) nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; ? poi(@teb+0x68); g"'
+    Add-MockKdLogLine -Line '     5 e Disable Clear  fffff803`3a9f5000     0001 (0001) nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; g"'
 }
 
 function Add-MockKdPanicHit {
@@ -288,9 +308,12 @@ function Add-MockKdNtTerminate {
     # PspExitProcess hit where it is already 0). The block is
     # `!thread` (Owning Process csrss.exe) then the three `?`
     # lines in fixed order: @rcx = -1 (self-termination), @rdx =
-    # 0xC0000001 (the exit code), poi(@teb+0x68) = 0xC0000225.
-    # That LastErrorValue is a SYNTHETIC example value chosen for
-    # the parser test -- it is NOT a measured lsass failure.
+    # 0xC0000001 (the exit code), poi(poi(@$thread+0xf0)+0x68) =
+    # 0xC0000225. That LastErrorValue is a SYNTHETIC example value
+    # chosen for the parser test -- it is NOT a measured lsass
+    # failure. Round 30: the parser records this block but no
+    # longer takes its value -- only lsass + exit 0xC0000001
+    # counts.
     # Fires BEFORE -processexit at both call sites: the
     # NtTerminateProcess hit precedes the PspExitProcess hit.
     if ($script:mockNtTerminateEmitted) { return }
@@ -302,6 +325,27 @@ function Add-MockKdNtTerminate {
     Add-MockKdLogLine -Line 'Evaluate expression: -1 = ffffffff`ffffffff'
     Add-MockKdLogLine -Line 'Evaluate expression: 3221225473 = 00000000`c0000001'
     Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
+}
+
+function Add-MockKdNtTerminateBadRead {
+    # Round 30: a fake NTTERMINATE HIT block whose read FAILS --
+    # the caller is a kernel thread (Teb 0, the only realistic
+    # residual failure for `poi(poi(@$thread+0xf0)+0x68)`), so
+    # the read inside `.catch` prints `Memory access error` and
+    # the session MUST continue (the `.catch` wrapper guarantees
+    # `g` runs). Only two Evaluate lines exist (handle -1, exit
+    # code 0); the parser must record the block with a null
+    # value instead of dropping it. Fires BEFORE -processexit
+    # at both call sites.
+    if ($script:mockNtTerminateBadReadEmitted) { return }
+    $script:mockNtTerminateBadReadEmitted = $true
+    Add-MockKdLogLine -Line '*** NTTERMINATE HIT ***'
+    Add-MockKdLogLine -Line 'THREAD ffffa689b546e540  Cid 0004.00a0  Teb: 0000000000000000 Win32Thread: 0000000000000000 RUNNING on processor 2'
+    Add-MockKdLogLine -Line 'Not impersonating'
+    Add-MockKdLogLine -Line 'Owning Process            ffffa689b54f3080       Image:         System'
+    Add-MockKdLogLine -Line 'Evaluate expression: -1 = ffffffff`ffffffff'
+    Add-MockKdLogLine -Line 'Evaluate expression: 0 = 00000000`00000000'
+    Add-MockKdLogLine -Line 'Memory access error'
 }
 
 function Add-MockKdProcessExit {
@@ -548,6 +592,13 @@ if ($ntTerminate -and $script:mockScriptRan) {
     # reaches NtTerminateProcess first, then the process exits.
     Add-MockKdNtTerminate
 }
+if ($ntTerminateBadRead -and $script:mockScriptRan) {
+    # The init script ran at connect (e.g. -bonc): the guest
+    # reaches NtTerminateProcess, but the caller is a kernel
+    # thread (Teb 0) -- the `.catch`-guarded read fails and the
+    # session must continue to the process exit.
+    Add-MockKdNtTerminateBadRead
+}
 if ($processExit -and $script:mockScriptRan) {
     # The init script ran at connect (e.g. -bonc): a process
     # exits first, then the guest shuts itself down.
@@ -606,6 +657,14 @@ while ($true) {
         # connect): the guest reaches NtTerminateProcess first,
         # then the process exits.
         Add-MockKdNtTerminate
+    }
+    if ($ntTerminateBadRead -and $script:mockScriptRan) {
+        # The init script ran at this break-in (e.g. a .break after
+        # connect): the guest reaches NtTerminateProcess, but the
+        # caller is a kernel thread (Teb 0) -- the `.catch`-
+        # guarded read fails and the session must continue to
+        # the process exit.
+        Add-MockKdNtTerminateBadRead
     }
     if ($processExit -and $script:mockScriptRan) {
         # The init script ran at this break-in (e.g. a .break after
