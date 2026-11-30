@@ -770,17 +770,18 @@ jobs:
           }
           $hiveFile = Join-Path $env:TEMP 'probe-targetsw'
           # H: the exact fixed sequence (scratch key anchored under existing HKLM\SOFTWARE)
-          Probe-Reg -Label 'H1 fixed add under HKLM\SOFTWARE' -Args @('add', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a\Microsoft\SystemCertificates\MY', '/f')
-          Probe-Reg -Label 'H2 save fixed subtree' -Args @('save', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', $hiveFile, '/y')
-          Probe-Reg -Label 'H3 load saved hive under verify key' -Args @('load', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a', $hiveFile)
-          Probe-Reg -Label 'H4 query MY in loaded hive' -Args @('query', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a\Microsoft\SystemCertificates\MY')
-          Probe-Reg -Label 'H5 unload verify key' -Args @('unload', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a')
-          Probe-Reg -Label 'H6 delete fixed scratch key' -Args @('delete', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', '/f')
+          Probe-Reg -Label 'H1 fixed add under HKLM\SOFTWARE' -RegArgs @('add', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a\Microsoft\SystemCertificates\MY', '/f')
+          Probe-Reg -Label 'H2 save fixed subtree' -RegArgs @('save', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', $hiveFile, '/y')
+          Probe-Reg -Label 'H3 load saved hive under verify key' -RegArgs @('load', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a', $hiveFile)
+          Probe-Reg -Label 'H4 query MY in loaded hive' -RegArgs @('query', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a\Microsoft\SystemCertificates\MY')
+          Probe-Reg -Label 'H5 unload verify key' -RegArgs @('unload', 'HKLM\MICPE_BUILD_TARGETSW_VERIFY_9ee25f7a')
+          Probe-Reg -Label 'H6 delete fixed scratch key' -RegArgs @('delete', 'HKLM\SOFTWARE\MICPE_BUILD_TARGETSW_9ee25f7a', '/f')
           # I: distinguish "first-level creation fails under any root" from "HKLM-specific"
-          Probe-Reg -Label 'I1 new top-level key under HKCU' -Args @('add', 'HKCU\MICPE_PROBE_HKCU', '/f')
-          Probe-Reg -Label 'I2 cleanup HKCU probe key' -Args @('delete', 'HKCU\MICPE_PROBE_HKCU', '/f')
+          Probe-Reg -Label 'I1 new top-level key under HKCU' -RegArgs @('add', 'HKCU\MICPE_PROBE_HKCU', '/f')
+          Probe-Reg -Label 'I2 cleanup HKCU probe key' -RegArgs @('delete', 'HKCU\MICPE_PROBE_HKCU', '/f')
           if (Test-Path -LiteralPath $hiveFile) { Remove-Item -LiteralPath $hiveFile -Force }
           Write-Host 'PROBE DONE'
+          exit 0
 
   # Round 42, Scheme A (user-approved 2026-11-27): one-off SAM/SECURITY
   # seeding -- run the official Professional install.wim through
