@@ -2148,25 +2148,63 @@ function Write-CleanKdInitScript {
     # module -- the same reload the exit and shutdown commands
     # already rely on) and reads lsasrv's LsapSetErrorInfo
     # history -- count at lsasrv+0x177c48, array pointer at
-    # lsasrv+0x177c40, last entry status and message. The
-    # history is written at failure time inside LsapInitLsa and
-    # the exit path never calls LsapSetErrorInfo, so the status
-    # it holds is the true init failure, not an overwritten TEB
-    # value. Each read is `.catch`-guarded (a failed read must
-    # never swallow `g` -- round 29). The offset arithmetic is
-    # fully parenthesised: the MASM expression evaluator has NO
-    # operator precedence (strict left-to-right), so
-    # `A + (B - 1) * 0x10` would compute `(A + B - 1) * 0x10`.
-    # Count 0 still runs the status/message reads (the command
-    # has no branch) -- they read array[-16] garbage, and the
-    # parser must ignore them when the count is 0.
+    # lsasrv+0x177c40. The history is written at failure time
+    # inside LsapInitLsa and the exit path never calls
+    # LsapSetErrorInfo, so the status it holds is the true init
+    # failure, not an overwritten TEB value. Each read is
+    # `.catch`-guarded (a failed read must never swallow `g` --
+    # round 29). The offset arithmetic is fully parenthesised:
+    # the MASM expression evaluator has NO operator precedence
+    # (strict left-to-right), so `A + (B - 1) * 0x10` would
+    # compute `(A + B - 1) * 0x10`. Round 32: the command reads
+    # the WHOLE history (fixed entries 0..4 plus the last
+    # entry), not just the last one -- round 31 read only the
+    # last entry and got the wrapper record 'LsapInitLsa
+    # failed' with no sub-call named
+    # (r32-diag/mechanism-note.md §1: the wrapper record is
+    # the last entry; the sub-call that failed is an earlier
+    # entry). The debugger command language has no loop, so
+    # the fixed entries are spelled out with literal hex
+    # offsets (the index is a constant, so no MASM precedence
+    # question arises there); the last entry keeps the
+    # parenthesised count arithmetic. Five fixed + last covers
+    # count <= 6 fully; a longer history loses its middle
+    # entries (documented limit -- the parser keeps the first
+    # five and the last, which is where the root cause lives).
+    # Count 0 still runs every read (the command has no
+    # branch) -- they read array[-16] and uninitialised-slot
+    # garbage, and the parser must ignore them when the count
+    # is 0 (or at/above the count).
+    $ntTerminateFragments = @(
+        '.echo *** NTTERMINATE HIT ***'
+        '!thread'
+        '? @rcx'
+        '? @rdx'
+        '.catch { ? poi(poi(@$thread+0xf0)+0x68) }'
+        '.reload /user'
+        '.echo *** LSAERR ***'
+        '.catch { ? dwo(lsasrv+0x177c48) }'
+        '.catch { ? poi(lsasrv+0x177c40) }'
+    )
+    for ($entryIndex = 0; $entryIndex -le 4; $entryIndex++) {
+        $statusOffset = '0x{0:x}' -f ($entryIndex * 0x10)
+        $messageOffset = '0x{0:x}' -f ($entryIndex * 0x10 + 0x8)
+        $ntTerminateFragments += ".echo *** LSAERR $entryIndex ***"
+        $ntTerminateFragments += ".catch { ? poi(poi(lsasrv+0x177c40) + $statusOffset) }"
+        $ntTerminateFragments += ".catch { du poi(poi(lsasrv+0x177c40) + $messageOffset) }"
+    }
+    $ntTerminateFragments += '.echo *** LSAERR LAST ***'
+    $ntTerminateFragments += '.catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }'
+    $ntTerminateFragments += '.catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }'
+    $ntTerminateFragments += 'g'
+    $ntTerminateCommand = 'bu nt!NtTerminateProcess "' + ($ntTerminateFragments -join '; ') + '"'
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
         'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $ntTerminateCommand
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -3856,14 +3894,20 @@ function ConvertFrom-CleanKdLog {
         # pointer; LsaErrorStatus / LsaErrorMessage = the last
         # entry, only when the count is > 0 (at count 0 the
         # status/message reads return array[-16] garbage and
-        # must be ignored). The panic / wininit-load fields are
-        # deleted with the round 31 init-script change (the panic
-        # breakpoint and the load trap are gone).
+        # must be ignored). Round 32: LsaErrorEntries = the
+        # fixed entries (index, status, message) the command
+        # read, filtered to indices below the count -- the
+        # last entry doubles as LsaErrorStatus/Message, so the
+        # history line names the earlier entries. The panic /
+        # wininit-load fields are deleted with the round 31
+        # init-script change (the panic breakpoint and the load
+        # trap are gone).
         LsaErrorRecorded = $false
         LsaErrorCount = $null
         LsaErrorArray = $null
         LsaErrorStatus = $null
         LsaErrorMessage = $null
+        LsaErrorEntries = @()
         PanicCallerResolved = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
@@ -4015,6 +4059,12 @@ function ConvertFrom-CleanKdLog {
     # CountOfOwnedCriticalSections). The lsass block wins when
     # several processes terminated (lsass is the one that matters);
     # otherwise nothing is taken (no fallback to the last block).
+    # Round 32: the LSA history accumulators -- the fixed entry
+    # list and the last-entry status/message -- live outside the
+    # scan loop so the entry and LAST blocks can add to them;
+    # they are settled (count filter, LAST promotion) after the
+    # loop, once the whole log has been seen.
+    $lsaEntries = [System.Collections.Generic.List[pscustomobject]]::new()
     $ntBlocks = [System.Collections.Generic.List[pscustomobject]]::new()
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^\s*\*\*\* NTTERMINATE HIT \*\*\*\s*$') {
@@ -4051,20 +4101,28 @@ function ConvertFrom-CleanKdLog {
             }
         }
         elseif ($lines[$i] -match '^\s*\*\*\* LSAERR \*\*\*\s*$') {
-            # Round 31: the lsasrv error-history reads. The block
-            # holds up to three `Evaluate expression:` lines in
-            # fixed order (count, array pointer, last-entry
-            # status) and one `du` line with the last-entry
-            # message in double quotes. The scan breaks on the
-            # next `***` marker, like the NTTERMINATE scan. A
-            # block with no Evaluate line (every read failed
-            # inside `.catch`, e.g. lsasrv not loaded in this
-            # process) records nothing and must not clear an
-            # earlier recorded block -- the last RECORDED block
-            # wins. Count 0 means the history is empty: the
-            # status/message reads still ran (the command has no
-            # branch) and returned array[-16] garbage, so both
-            # are ignored even when the log carries them.
+            # Round 31: the lsasrv error-history header block. It
+            # holds the count (dwo) and the array pointer (poi),
+            # and -- in the round 31 command shape only -- the
+            # last entry's status and message (a third Evaluate
+            # line + one `du` line) in the same block. The round
+            # 32 command spells the entries out in separate
+            # `*** LSAERR n ***` / `*** LSAERR LAST ***` blocks
+            # below, so a header with exactly two Evaluate lines
+            # leaves the last entry to the LAST block. The scan
+            # breaks on the next `***` marker, like the
+            # NTTERMINATE scan. A block with no Evaluate line
+            # (every read failed inside `.catch`, e.g. lsasrv
+            # not loaded in this process) records nothing and
+            # must not clear an earlier recorded block -- the
+            # last RECORDED block wins. Count 0 means the history
+            # is empty: the status/message reads still ran (the
+            # command has no branch) and returned array[-16]
+            # garbage, so both are ignored even when the log
+            # carries them. A newly recorded header starts a new
+            # history: the entry list is reset, so entries from
+            # an earlier hit never leak into the last hit's
+            # record.
             $evals = [System.Collections.Generic.List[pscustomobject]]::new()
             $msg = $null
             for ($j = $i + 1; $j -lt $lines.Count; $j++) {
@@ -4098,9 +4156,112 @@ function ConvertFrom-CleanKdLog {
                 $result.LsaErrorArray = $array
                 $result.LsaErrorStatus = $status
                 $result.LsaErrorMessage = $message
+                $lsaEntries.Clear()
+            }
+        }
+        elseif ($lines[$i] -match '^\s*\*\*\* LSAERR (\d+) \*\*\*\s*$') {
+            # Round 32: one fixed history entry (index $Matches[1]).
+            # The block holds the entry's status (one Evaluate
+            # line) and its message (one `du` line in double
+            # quotes). A block with no Evaluate line (the status
+            # read failed inside `.catch`) records nothing -- the
+            # entry stays absent, never guessed. A failed `du`
+            # keeps the status with an empty message. The scan
+            # breaks on the next `***` marker, like the header
+            # scan. The count filter runs after the whole log
+            # has been scanned (the count may sit in a later
+            # block), so entries at or above the count are kept
+            # here and dropped there.
+            $entryIndex = [int]$Matches[1]
+            $evals = [System.Collections.Generic.List[pscustomobject]]::new()
+            $msg = $null
+            for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                $m = [regex]::Match($lines[$j], 'Evaluate expression:\s*(-?\d+)\s*=\s*([0-9a-fA-F`]+)')
+                if ($m.Success) {
+                    $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
+                    continue
+                }
+                if ($null -eq $msg) {
+                    $qm = [regex]::Match($lines[$j], '"([^"]+)"')
+                    if ($qm.Success) { $msg = $qm.Groups[1].Value }
+                }
+            }
+            if ($evals.Count -ge 1) {
+                $lowHex = $evals[0].Hex
+                if ($lowHex.Length -ge 8) { $lowHex = $lowHex.Substring($lowHex.Length - 8) }
+                $lsaEntries.Add([pscustomobject]@{
+                    Index = $entryIndex
+                    Status = [long]([Convert]::ToUInt32($lowHex, 16))
+                    Message = $msg
+                })
+            }
+        }
+        elseif ($lines[$i] -match '^\s*\*\*\* LSAERR LAST \*\*\*\s*$') {
+            # Round 32: the last history entry (index count-1).
+            # Same shape as a fixed entry block; its status and
+            # message are the authoritative last entry and
+            # override the round 31 shape's in-block values when
+            # both appear (they cannot -- one command shape per
+            # log -- but last-recorded-wins is the standing
+            # rule). A block with no Evaluate line records
+            # nothing; the fixed entry for index count-1 then
+            # promotes to the last entry after the scan.
+            $evals = [System.Collections.Generic.List[pscustomobject]]::new()
+            $msg = $null
+            for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                $m = [regex]::Match($lines[$j], 'Evaluate expression:\s*(-?\d+)\s*=\s*([0-9a-fA-F`]+)')
+                if ($m.Success) {
+                    $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
+                    continue
+                }
+                if ($null -eq $msg) {
+                    $qm = [regex]::Match($lines[$j], '"([^"]+)"')
+                    if ($qm.Success) { $msg = $qm.Groups[1].Value }
+                }
+            }
+            if ($evals.Count -ge 1) {
+                $lowHex = $evals[0].Hex
+                if ($lowHex.Length -ge 8) { $lowHex = $lowHex.Substring($lowHex.Length - 8) }
+                $result.LsaErrorStatus = [long]([Convert]::ToUInt32($lowHex, 16))
+                $result.LsaErrorMessage = $msg
             }
         }
     }
+    # Round 32: settle the LSA error history once the whole log
+    # has been scanned. The count is the authority: entries at
+    # or above it are garbage the fixed reads returned anyway
+    # (the command has no branch) and are dropped. Count 0
+    # empties everything (the LAST reads returned array[-16]
+    # garbage). When the count is unknown (no count reading at
+    # all -- every read failed), the entries are left alone:
+    # count and entries live or die together, so this is a
+    # residual, not a case the command can produce. When the
+    # LAST block never arrived (the round 31 shape has no LAST
+    # block; a round 32 LAST read failed inside `.catch`), the
+    # last entry promotes from the fixed entries -- the fixed
+    # block for index count-1 read the same slot.
+    if ($null -ne $result.LsaErrorCount) {
+        if ($result.LsaErrorCount -eq 0) {
+            $result.LsaErrorStatus = $null
+            $result.LsaErrorMessage = $null
+            $lsaEntries.Clear()
+        }
+        else {
+            $kept = @($lsaEntries | Where-Object { $_.Index -lt $result.LsaErrorCount })
+            $lsaEntries.Clear()
+            foreach ($keptEntry in $kept) { $lsaEntries.Add($keptEntry) }
+            if ($null -eq $result.LsaErrorStatus) {
+                $promote = @($lsaEntries | Where-Object { $_.Index -eq ($result.LsaErrorCount - 1) })
+                if ($promote.Count -gt 0) {
+                    $result.LsaErrorStatus = $promote[0].Status
+                    $result.LsaErrorMessage = $promote[0].Message
+                }
+            }
+        }
+    }
+    $result.LsaErrorEntries = @($lsaEntries | Sort-Object Index)
     $eligibleNt = @()
     if ($ntBlocks.Count -gt 0) {
         $result.NtTerminateHit = $true
@@ -4316,6 +4477,178 @@ function ConvertFrom-CleanKdLog {
         }
     }
     return $result
+}
+
+function Get-CleanKdVerdictEvidence {
+    # Round 32: the evidence half of the verdict -- the dead
+    # process, who terminated it, the last error the exiting
+    # thread carried, and the LSA init error with its history.
+    # Pure function on a ConvertFrom-CleanKdLog result: the
+    # evidence does NOT depend on whether a shutdown was
+    # captured, so both the shutdown throw and the black-screen
+    # throw call it. It returns '' when the parser recorded
+    # nothing. The shutdown caller and the panic trigger stay
+    # OUT of this helper: they only exist when a shutdown was
+    # actually captured, so they stay inside the shutdown gate.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [pscustomobject] $KdShutdown
+    )
+    $evidence = ''
+    # Round 24: name the dead process when the parser found
+    # one -- the last process exit before the shutdown hit
+    # (or the last exit overall when no shutdown was
+    # captured). Round 26: also name who terminated it, when
+    # the exit breakpoint's !thread caught the killer.
+    if ($KdShutdown.DeadProcess) {
+        $evidence = ('; dead process (last exit before shutdown): {0}' -f $KdShutdown.DeadProcess)
+        if ($KdShutdown.DeadProcessKiller) {
+            $evidence += ('; terminated by {0}' -f $KdShutdown.DeadProcessKiller)
+        }
+    }
+    # Round 29: name the last error the exiting thread
+    # carried, when the NtTerminateProcess / PspExitProcess
+    # read actually produced a non-zero value (0 means
+    # LastError was never set -- not evidence -- so it stays
+    # out of the verdict).
+    if ($KdShutdown.LastErrorValue) {
+        $evidence += ('; last error at exit: 0x{0:x8} ({1})' -f $KdShutdown.LastErrorValue, $KdShutdown.LastErrorSource)
+    }
+    # Round 31: name the LSA init error when the
+    # NtTerminateProcess breakpoint read the lsasrv error
+    # history (LsapSetErrorInfo): the last entry's status and
+    # message name the failing sub-call inside LsapInitLsa.
+    # A count of 0 means the history is empty -- the failure
+    # is NOT in LsapInitLsa -- and is worth naming too, so the
+    # check record can tell "empty" from "unreadable" (no
+    # LSAERR block at all). Round 32: also list the history
+    # entries BEFORE the last one (the last entry is already
+    # named by the lsa init error line); an entry with no
+    # message (its `du` failed) is listed by status alone.
+    # A count > 0 with no status at all (the LAST read failed
+    # and no fixed entry promoted) is named as unreadable
+    # instead of formatting a null status as 0x00000000.
+    if ($KdShutdown.LsaErrorRecorded) {
+        if ($KdShutdown.LsaErrorCount -gt 0) {
+            if ($null -ne $KdShutdown.LsaErrorStatus) {
+                if ($KdShutdown.LsaErrorMessage) {
+                    $evidence += ('; lsa init error: 0x{0:x8} ({1})' -f $KdShutdown.LsaErrorStatus, $KdShutdown.LsaErrorMessage)
+                }
+                else {
+                    $evidence += ('; lsa init error: 0x{0:x8} (message unreadable)' -f $KdShutdown.LsaErrorStatus)
+                }
+            }
+            else {
+                $evidence += '; lsa init error: status unreadable'
+            }
+            $earlier = @($KdShutdown.LsaErrorEntries | Where-Object { $_.Index -lt ($KdShutdown.LsaErrorCount - 1) })
+            if ($earlier.Count -gt 0) {
+                $parts = @()
+                foreach ($entry in $earlier) {
+                    if ($entry.Message) {
+                        $parts += ('[{0}] 0x{1:x8} ({2})' -f $entry.Index, $entry.Status, $entry.Message)
+                    }
+                    else {
+                        $parts += ('[{0}] 0x{1:x8}' -f $entry.Index, $entry.Status)
+                    }
+                }
+                $evidence += ('; lsa error history: {0}' -f ($parts -join '; '))
+            }
+        }
+        else {
+            $evidence += '; lsa init error history empty (count 0)'
+        }
+    }
+    return $evidence
+}
+
+function Test-CleanKdLsassExited {
+    # Round 32: true when the KD log shows lsass.exe exiting
+    # (a `*** PROCESS EXIT ***` block whose `Image:` line names
+    # lsass.exe within 100 lines -- the same window the parser
+    # uses). Pure predicate on the log file; never throws. The
+    # grace wait uses it: lsass exiting means the panic
+    # shutdown is imminent, so a log that ends right after the
+    # exit is worth waiting on instead of failing at once.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $KdLogPath
+    )
+    if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
+    try {
+        $lines = Get-Content -LiteralPath $KdLogPath -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\*\*\* PROCESS EXIT \*\*\*\s*$') {
+            for ($j = $i + 1; $j -lt $lines.Count -and ($j - $i) -le 100; $j++) {
+                if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
+                $m = [regex]::Match($lines[$j], '^\s*Image:\s+(\S+)\s*$')
+                if ($m.Success) {
+                    if ($m.Groups[1].Value -eq 'lsass.exe') { return $true }
+                    break
+                }
+            }
+        }
+    }
+    return $false
+}
+
+function Wait-CleanKdShutdown {
+    # Round 32: after the screenshot loop, give the guest a
+    # grace period to reach NtShutdownSystem when lsass has
+    # already exited but no shutdown hit has landed yet. Round
+    # 31's log ended right after the lsass exit: the guest was
+    # still alive and idle at the window's end, and the
+    # NtTerminateProcess breakpoint's `.reload /user` + LSAERR
+    # reads had stretched the guest's wall-clock timeline past
+    # the fixed screenshot window (r32-diag/mechanism-note.md
+    # §2). The wait polls the kd.log file for the shutdown
+    # marker (or the HAL power-write marker -- either proves
+    # the shutdown path was captured) and returns $true as
+    # soon as one lands, $false on timeout. It only waits when
+    # lsass has exited and no shutdown has landed: a guest
+    # still booting (no lsass exit) or an already-captured
+    # shutdown returns at once, so the common case costs 0
+    # seconds and the worst case costs TimeoutSec (90). The
+    # marker match is anchored to the exact `.echo` output line
+    # -- the `kd> bu ...` command echo in the log carries the
+    # same text inside its quotes and must not count. Pure
+    # poller on the log file; never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $KdLogPath,
+        [int] $TimeoutSec = 90,
+        [int] $PollIntervalSec = 5
+    )
+    if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
+    $deadline = (Get-Date) + [TimeSpan]::FromSeconds($TimeoutSec)
+    while ($true) {
+        $hit = $false
+        try {
+            foreach ($line in (Get-Content -LiteralPath $KdLogPath -ErrorAction Stop)) {
+                if ($line -match '^\s*\*\*\* (NTSHUTDOWNSYSTEM|HALPPOWERWRITERESETCOMMAND) HIT \*\*\*\s*$') { $hit = $true; break }
+            }
+        }
+        catch {
+            return $false
+        }
+        # The hit check comes first: an already-captured
+        # shutdown returns at once even when the log holds no
+        # lsass exit (e.g. a winlogon-initiated shutdown).
+        if ($hit) { return $true }
+        # No hit yet: only a guest whose lsass already exited
+        # is worth waiting on -- anything else is still
+        # booting, so waiting would burn the timeout.
+        if (-not (Test-CleanKdLsassExited -KdLogPath $KdLogPath)) { return $false }
+        if ((Get-Date) -ge $deadline) { return $false }
+        Start-Sleep -Seconds $PollIntervalSec
+    }
 }
 
 function Test-CleanKdBugcheckCaptured {
@@ -5310,6 +5643,15 @@ try {
     # pass can be waived (the control pass has no kd.log, so
     # Test-CleanKdBugcheckCaptured is false there); a KD pass with
     # no capture still fails on the black screen as before.
+    # Round 32: the shutdown grace wait. lsass has already
+    # exited but no shutdown hit has landed -- the guest may
+    # still be walking the panic path, stretched past the
+    # fixed screenshot window by the breakpoint reads (round
+    # 31). Give it up to 90 seconds to reach NtShutdownSystem
+    # before the black-screen gate judges the round; the wait
+    # costs 0 seconds in every other case (no lsass exit, or
+    # the shutdown already landed).
+    $null = Wait-CleanKdShutdown -KdLogPath $kdLog -TimeoutSec 90 -PollIntervalSec 5
     $kdCaptured = Test-CleanKdBugcheckCaptured -KdLogPath $kdLog -KdTransport $KdTransport
     $blackScreenError = Get-CleanBlackScreenGateError -Classifications $classifications -KdCaptured $kdCaptured
     # Round 18 (seed rerun 18): the guest may power itself off
@@ -5338,49 +5680,12 @@ try {
         if ($kdShutdown.ShutdownStrings -and $kdShutdown.ShutdownStrings.Count -gt 0) {
             $panic = ('; panic shutdown trigger: {0}' -f ($kdShutdown.ShutdownStrings -join ', '))
         }
-        # Round 24: name the dead process when the parser found
-        # one -- the last process exit before the shutdown hit.
-        # It is independent of the panic suffix: the panic
-        # breakpoint may never have fired, but the exit breakpoint
-        # still names the trigger. Round 26: also name who
-        # terminated it, when the exit breakpoint's !thread
-        # caught the killer.
-        $dead = ''
-        if ($kdShutdown.DeadProcess) {
-            $dead = ('; dead process (last exit before shutdown): {0}' -f $kdShutdown.DeadProcess)
-            if ($kdShutdown.DeadProcessKiller) {
-                $dead += ('; terminated by {0}' -f $kdShutdown.DeadProcessKiller)
-            }
-        }
-        # Round 29: name the last error the exiting thread
-        # carried, when the NtTerminateProcess / PspExitProcess
-        # read actually produced a non-zero value (0 means
-        # LastError was never set -- not evidence -- so it stays
-        # out of the verdict).
-        if ($kdShutdown.LastErrorValue) {
-            $dead += ('; last error at exit: 0x{0:x8} ({1})' -f $kdShutdown.LastErrorValue, $kdShutdown.LastErrorSource)
-        }
-        # Round 31: name the LSA init error when the
-        # NtTerminateProcess breakpoint read the lsasrv error
-        # history (LsapSetErrorInfo): the last entry's status and
-        # message name the failing sub-call inside LsapInitLsa.
-        # A count of 0 means the history is empty -- the failure
-        # is NOT in LsapInitLsa -- and is worth naming too, so the
-        # check record can tell "empty" from "unreadable" (no
-        # LSAERR block at all).
-        if ($kdShutdown.LsaErrorRecorded) {
-            if ($kdShutdown.LsaErrorCount -gt 0) {
-                if ($kdShutdown.LsaErrorMessage) {
-                    $dead += ('; lsa init error: 0x{0:x8} ({1})' -f $kdShutdown.LsaErrorStatus, $kdShutdown.LsaErrorMessage)
-                }
-                else {
-                    $dead += ('; lsa init error: 0x{0:x8} (message unreadable)' -f $kdShutdown.LsaErrorStatus)
-                }
-            }
-            else {
-                $dead += '; lsa init error history empty (count 0)'
-            }
-        }
+        # Round 32: the dead-process / last-error / LSA-error
+        # evidence lives in Get-CleanKdVerdictEvidence now (the
+        # black-screen throw below reuses it): the evidence does
+        # not depend on the shutdown hit, only the caller and
+        # panic lines do.
+        $dead = Get-CleanKdVerdictEvidence -KdShutdown $kdShutdown
         # Round 26: name only the shutdown path that actually
         # fired. The round 25 verdict wrote
         # HalpPowerWriteResetCommand even though that breakpoint
@@ -5389,7 +5694,13 @@ try {
         $shutdownHow = if ($kdShutdown.PowerWriteHit) { 'NtShutdownSystem/HalpPowerWriteResetCommand' } else { 'NtShutdownSystem' }
         throw ('QEMU screen check: live KD captured a guest-initiated shutdown ({0}; call stack in micpe-kd.log{1}{2}{3}); the guest never reached LogonUI -- not a black-screen boot stall' -f $shutdownHow, $caller, $panic, $dead)
     }
-    if ($blackScreenError) { throw $blackScreenError }
+    # Round 32: the black-screen failure carries the same
+    # evidence as the shutdown throw (dead process, last
+    # error, LSA error + history) -- a log truncated after
+    # the lsass exit (round 31) still names its evidence.
+    # The shutdown caller / panic lines stay in the gate
+    # above: they only exist when a shutdown was captured.
+    if ($blackScreenError) { throw ($blackScreenError + (Get-CleanKdVerdictEvidence -KdShutdown $kdShutdown)) }
     if ($kdCaptured -and $classifications.Count -gt 0 -and @($classifications | Where-Object { $_.Classification -ne 'Boot' }).Count -eq 0) {
         $kdParsed = ConvertFrom-CleanKdLog -Content (Get-Content -LiteralPath $kdLog -Raw -ErrorAction SilentlyContinue) -Transport $KdTransport
         $code = if ($kdParsed.BugCheck) { $kdParsed.BugCheck.BugCheckCode } elseif ($kdParsed.KeBugCheckExArgs) { $kdParsed.KeBugCheckExArgs.Code } else { 'unknown' }

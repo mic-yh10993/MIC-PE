@@ -3736,7 +3736,7 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # the exit command runs `.reload /user; k` after the
         # first `k`, so the user-mode frames resolve live.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -4699,7 +4699,7 @@ Describe 'Round 42 seed (rerun 22) KD panic shutdown trigger' {
         # after the first `k`, so the user-mode frames resolve
         # live to the process-internal caller.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -4935,7 +4935,7 @@ Describe 'Round 42 seed (rerun 23) KD wininit load trap' {
         # zero产出), so NtTerminateProcess moves up to index 5
         # and gains the LSA error-history reads.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -5182,7 +5182,7 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         # zero产出), so NtTerminateProcess moves up to index 5
         # and gains the LSA error-history reads.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -5622,7 +5622,7 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         # zero产出), so NtTerminateProcess moves up to index 5
         # and gains the LSA error-history reads.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -6253,7 +6253,7 @@ Shutdown occurred at (Sun Nov 29 18:32:27.000 2026 (UTC + 0:00))...unloading all
         # deleted (nine rounds deferred, zero产出), so the
         # NtTerminateProcess breakpoint moves up to index 5 and
         # gains the LSA error-history reads.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -6585,7 +6585,7 @@ Owning Process            ffff8706f6ed3080       Image:         wininit.exe
         # breakpoints; at its entry the thread is still alive and
         # the TEB is valid, so this is the earliest point the
         # LastErrorValue can be read.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -6894,7 +6894,7 @@ Evaluate expression: 3221226021 = 00000000`c0000225
         # deleted (nine rounds deferred, zero产出), so the
         # NtTerminateProcess breakpoint moves up to index 5 and
         # gains the LSA error-history reads.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -7289,7 +7289,7 @@ Evaluate expression: 3221226021 = 00000000`c0000225
         # `A + (B - 1) * 0x10` would compute `(A + B - 1) * 0x10`
         # -- a garbage address. `A + ((B - 1) * 0x10)` is the
         # array + (count-1)*16 actually intended.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         $lines[6] | Should -Be 'bl'
         $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $lines[8] | Should -Be 'g'
@@ -7516,5 +7516,675 @@ wininit!InitiatePanicSystemShutdown+0x245
         $script:r31Verify | Should -Not -Match 'PanicShutdownHit'
         $script:r31Verify | Should -Not -Match 'PanicShutdownStrings'
         $script:r31Verify | Should -Not -Match 'wininit load event fired'
+    }
+}
+
+Describe 'Round 42 seed (rerun 32) KD LSA error-history full read' {
+    BeforeAll {
+        # Same dot-source pattern as the round 31 block.
+        $script:r32Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r32-$(Get-Random)"
+        $script:r32Share = Join-Path $script:r32Dir 'share'
+        New-Item -ItemType Directory -Path $script:r32Share -Force | Out-Null
+        $script:r32Iso = Join-Path $script:r32Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r32Iso -Force | Out-Null
+        $script:r32Work = Join-Path $script:r32Dir 'work'
+        New-Item -ItemType Directory -Path $script:r32Work -Force | Out-Null
+        $script:r32Code = Join-Path $script:r32Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r32Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r32Iso -OvmfPath $script:r32Code -WorkDir $script:r32Work
+        $script:r32Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r32KdInit = Join-Path $script:r32Work 'kd-init.txt'
+        $script:r32MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r32Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R32MockKd {
+            # Same launcher as the round 31 block.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r32Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r32MockProcs.Add($proc)
+            return $proc
+        }
+
+        # Shared tails (round 31 shapes): a PROCESS EXIT block for
+        # lsass (second `k` after `.reload /user` resolves
+        # lsass!wmain+0x30b2, so the killer is lsass), then the
+        # shutdown hit naming wininit.exe as the caller.
+        $script:r32ShutdownTail = @'
+*** NTSHUTDOWNSYSTEM HIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`096779d8 fffff804`3623dce5     nt!NtShutdownSystem
+01 ffffd800`096779e0 00007ffb`c8f32654     nt!KiSystemServiceCopyEnd+0x25
+02 000000bc`6e17f1c8 00007ff6`09d43905     ntdll!NtShutdownSystem+0x14
+03 000000bc`6e17f1d0 00007ff6`09d3e7fe     wininit!InitiatePanicSystemShutdown+0x245
+04 000000bc`6e17f290 00007ffb`c82a26bd     wininit!SystemProcessDeathWorker+0x32e
+05 000000bc`6e17f960 00007ffb`c8eedfb8     KERNEL32!BaseThreadInitThunk+0x1d
+06 000000bc`6e17f990 00000000`00000000     ntdll!RtlUserThreadStart+0x28
+THREAD ffff8706f6f4c080  Cid 0278.034c  Teb: 000000bc6dd7f000 Win32Thread: 0000000000000000 RUNNING on processor 2
+Not impersonating
+Owning Process            ffff8706f6ed3080       Image:         wininit.exe
+'@
+        $script:r32ExitTailLsass = @'
+*** PROCESS EXIT ***
+ # Child-SP          RetAddr               Call Site
+00 ffffd800`09832858 fffff804`364a9695     nt!PspExitProcess
+01 ffffd800`09832860 fffff804`3649d4e2     nt!PspExitThread+0x5ed
+02 ffffd800`09832960 fffff804`3623dce5     nt!NtTerminateProcess+0xf2
+03 ffffd800`098329e0 00007ffb`c8f2f384     nt!KiSystemServiceCopyEnd+0x25
+04 000000c7`811ff7f8 00007ffb`c8ee1378     ntdll!NtTerminateProcess+0x14
+05 000000c7`811ff800 00007ffb`c82a82bb     ntdll!RtlExitUserProcess+0xb8
+06 000000c7`811ff830 00007ff6`1ff15182     KERNEL32!ExitProcessImplementation+0xb
+07 000000c7`811ff860 00007ff6`1ff14924     lsass!wmain+0x30b2
+08 000000c7`811ff890 00007ffb`c82a26bd     lsass!_wmainCRTStartup+0x74
+09 000000c7`811ff8c0 00007ffb`c8eedfb8     KERNEL32!BaseThreadInitThunk+0x1d
+0a 000000c7`811ff8f0 00000000`00000000     ntdll!RtlUserThreadStart+0x28
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 0000000000000000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+PROCESS ffff8706f6f8c080
+    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278
+    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.
+    Image: lsass.exe
+
+'@
+        # The acceptance case: lsass hits NtTerminateProcess with
+        # exit 0xC0000001, and the full LSAERR reads find three
+        # entries in the lsasrv error history -- [0]
+        # 'LoadParameters failed', [1] 'LsapDbInitializeServer(1)
+        # failed', LAST 'LsapInitLsa failed' (the wrapper record
+        # 0x827b4 writes after LsapInitLsa fails --
+        # r32-diag/mechanism-note.md §1). All statuses and the
+        # array pointer are SYNTHETIC example values chosen for
+        # the parser test -- they are NOT a measured lsass
+        # failure, and must never be quoted as one. The shape
+        # (count 3, last = 'LsapInitLsa failed') mirrors the real
+        # round 31 log; the per-entry statuses are test data.
+        $script:r32KdLogFull = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 3 = 00000000`00000003
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f58  "LoadParameters failed"
+*** LSAERR 1 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+*** LSAERR 2 ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+*** LSAERR LAST ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+        # Count 2: only entries 0 and 1 are real; the fixed
+        # reads for 2..4 ran anyway (the command has no branch)
+        # and returned garbage the parser must drop -- a garbage
+        # status must never become the verdict. LAST is entry 1
+        # here (count-1), so it carries entry 1's values.
+        $script:r32KdLogCount2 = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 2 = 00000000`00000002
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f58  "LoadParameters failed"
+*** LSAERR 1 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+*** LSAERR 2 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-2"
+*** LSAERR 3 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-3"
+*** LSAERR 4 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-4"
+*** LSAERR LAST ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+        # Count 0: the history is empty -- every entry read ran
+        # anyway and returned garbage, all of which must be
+        # ignored. The count itself IS recorded, so the check
+        # record can tell "empty" from "unreadable".
+        $script:r32KdLogZeroFull = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-0"
+*** LSAERR 1 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-1"
+*** LSAERR 2 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-2"
+*** LSAERR 3 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-3"
+*** LSAERR 4 ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-ENTRY-4"
+*** LSAERR LAST ***
+Evaluate expression: 3735928559 = 00000000`deadbeef
+00000000`deadbeef  "GARBAGE-NOT-AN-ERROR"
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+        # No shutdown hit at all (round 31's truncation shape):
+        # lsass exited, the LSA history was read, but the KD log
+        # ends before wininit's NtShutdownSystem call. The dead
+        # process and the LSA error are still evidence -- the
+        # verdict must not drop them for want of a shutdown hit.
+        $script:r32KdLogNoShutdown = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 3 = 00000000`00000003
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f58  "LoadParameters failed"
+*** LSAERR 1 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+*** LSAERR 2 ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+*** LSAERR LAST ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+
+'@ + $script:r32ExitTailLsass
+        # All LSAERR reads fail (lsasrv.dll is not loaded in this
+        # process): no Evaluate line exists anywhere, so nothing
+        # is recorded -- never guessed.
+        $script:r32KdLogFailedFull = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Couldn't resolve error at 'dwo(lsasrv+0x177c48)'
+Couldn't resolve error at 'poi(lsasrv+0x177c40)'
+*** LSAERR 0 ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + 0x0)'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + 0x8)'
+*** LSAERR 1 ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + 0x10)'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + 0x18)'
+*** LSAERR 2 ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + 0x20)'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + 0x28)'
+*** LSAERR 3 ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + 0x30)'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + 0x38)'
+*** LSAERR 4 ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + 0x40)'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + 0x48)'
+*** LSAERR LAST ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10))'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8))'
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+        # Partial read: entry 0's status came back but its `du`
+        # failed (message pointer unreadable) -- the status is
+        # still evidence, the message stays empty.
+        $script:r32KdLogPartialFull = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 3 = 00000000`00000003
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+Memory access error
+*** LSAERR 1 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+*** LSAERR 2 ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+*** LSAERR LAST ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+        # LAST block failed: the last entry's reads errored
+        # inside `.catch`, but the fixed block for index count-1
+        # read the same slot -- it must promote to the last
+        # entry instead of leaving the status empty.
+        $script:r32KdLogLastFailed = @'
+*** NTTERMINATE HIT ***
+THREAD ffff8706f6f4c080  Cid 0318.031c  Teb: 000000c7812e7000 Win32Thread: 0000000000000000 RUNNING on processor 3
+Not impersonating
+Owning Process            ffff8706f6f8c080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 3221226021 = 00000000`c0000225
+kd> .reload /user
+Loading User Symbols
+*** LSAERR ***
+Evaluate expression: 3 = 00000000`00000003
+Evaluate expression: 2412750843728 = 00000231`c3282f50
+*** LSAERR 0 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f58  "LoadParameters failed"
+*** LSAERR 1 ***
+Evaluate expression: 3221226021 = 00000000`c0000225
+00000231`c3282f68  "LsapDbInitializeServer(1) failed"
+*** LSAERR 2 ***
+Evaluate expression: 3221225473 = 00000000`c0000001
+00000231`c3282f78  "LsapInitLsa failed"
+*** LSAERR 3 ***
+Evaluate expression: 0 = 00000000`00000000
+Memory access error
+*** LSAERR 4 ***
+Evaluate expression: 0 = 00000000`00000000
+Memory access error
+*** LSAERR LAST ***
+Couldn't resolve error at 'poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10))'
+Couldn't resolve error at 'du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8))'
+
+'@ + $script:r32ExitTailLsass + $script:r32ShutdownTail
+    }
+
+    AfterAll {
+        foreach ($p in $script:r32MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r32Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'writes the init script with the full LSA error-history read (round 32)' {
+        Write-CleanKdInitScript -InitScriptPath $script:r32KdInit
+        $lines = Get-Content -LiteralPath $script:r32KdInit
+        $lines.Count | Should -Be 10
+        $lines[0] | Should -Be '.echo *** KD-INIT START ***'
+        # Round 32: the NtTerminateProcess breakpoint reads the
+        # WHOLE lsasrv error history, not just the last entry
+        # (r31 read only the last one and got the wrapper
+        # 'LsapInitLsa failed' with no sub-call named --
+        # r32-diag/mechanism-note.md §1). The debugger command
+        # language has no loop, so the five fixed entries
+        # (indices 0..4) are spelled out with literal hex offsets
+        # (the index is a constant, so no MASM precedence question
+        # arises); the last entry keeps the parenthesised count
+        # arithmetic from round 31. Each read is `.catch`-guarded,
+        # so a failed read prints an error line and never swallows
+        # `g`. Five fixed + last covers count <= 6 fully; a longer
+        # history loses its middle entries (documented limit).
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[6] | Should -Be 'bl'
+        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[8] | Should -Be 'g'
+        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        # Every read is `.catch`-guarded: 1 LastError + count +
+        # array + 5 entries x 2 + last x 2 = 15 `.catch`es.
+        ([regex]::Matches($lines[5], '\.catch').Count) | Should -Be 15
+        ($lines -join "`n") | Should -Match '\.catch \{ \? dwo\(lsasrv\+0x177c48\) \}'
+        ($lines -join "`n") | Should -Match '\.catch \{ \? poi\(lsasrv\+0x177c40\) \}'
+        ($lines -join "`n") | Should -Match 'LSAERR 0'
+        ($lines -join "`n") | Should -Match 'LSAERR 4'
+        ($lines -join "`n") | Should -Match 'LSAERR LAST'
+        ($lines -join "`n") | Should -Not -Match 'wininit'
+        ($lines -join "`n") | Should -Not -Match 'sxe'
+        ($lines -join "`n") | Should -Not -Match '\.if'
+        ($lines -join "`n") | Should -Not -Match 'LASTERROR'
+    }
+
+    It 'reads all history entries from the NtTerminateProcess hit (round 32)' {
+        # The acceptance case: the full history names the failing
+        # sub-call chain -- [0] 'LoadParameters failed', [1]
+        # 'LsapDbInitializeServer(1) failed', LAST 'LsapInitLsa
+        # failed' -- while the NTTERMINATE block still yields its
+        # 3 Evaluate lines and the LastErrorValue result is
+        # unchanged. The last entry is both the fixed entry [2]
+        # and the LAST block (the command reads it twice); both
+        # must agree.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogFull -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 3
+        $parsed.LsaErrorArray | Should -Be 2412750843728
+        $parsed.LsaErrorStatus | Should -Be 3221225473
+        $parsed.LsaErrorMessage | Should -Be 'LsapInitLsa failed'
+        $parsed.LsaErrorEntries.Count | Should -Be 3
+        $parsed.LsaErrorEntries[0].Index | Should -Be 0
+        $parsed.LsaErrorEntries[0].Status | Should -Be 3221226021
+        $parsed.LsaErrorEntries[0].Message | Should -Be 'LoadParameters failed'
+        $parsed.LsaErrorEntries[1].Index | Should -Be 1
+        $parsed.LsaErrorEntries[1].Status | Should -Be 3221226021
+        $parsed.LsaErrorEntries[1].Message | Should -Be 'LsapDbInitializeServer(1) failed'
+        $parsed.LsaErrorEntries[2].Index | Should -Be 2
+        $parsed.LsaErrorEntries[2].Status | Should -Be 3221225473
+        $parsed.LsaErrorEntries[2].Message | Should -Be 'LsapInitLsa failed'
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 1
+        $parsed.NtTerminateBlocks[0].Process | Should -Be 'lsass.exe'
+        $parsed.LastErrorValue | Should -Be 3221226021
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.ProcessExitHit | Should -BeTrue
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+        $parsed.DeadProcessKiller | Should -Be 'lsass.exe'
+        $parsed.ShutdownRequested | Should -BeTrue
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+        $parsed.PanicCallerResolved | Should -BeTrue
+    }
+
+    It 'drops entries at or beyond the count (round 32)' {
+        # Count 2: entries 2..4 are garbage the fixed reads
+        # returned anyway (the command has no branch). The
+        # parser must drop them -- a garbage status must never
+        # become the verdict -- while LAST (entry 1 here) still
+        # names the last real entry.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogCount2 -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 2
+        $parsed.LsaErrorArray | Should -Be 2412750843728
+        $parsed.LsaErrorStatus | Should -Be 3221226021
+        $parsed.LsaErrorMessage | Should -Be 'LsapDbInitializeServer(1) failed'
+        $parsed.LsaErrorEntries.Count | Should -Be 2
+        $parsed.LsaErrorEntries[0].Message | Should -Be 'LoadParameters failed'
+        $parsed.LsaErrorEntries[1].Message | Should -Be 'LsapDbInitializeServer(1) failed'
+        ($parsed.LsaErrorEntries.Message -join ' ') | Should -Not -Match 'GARBAGE'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+    }
+
+    It 'ignores all entries when the history count is 0 (round 32)' {
+        # Count 0 means the history is empty -- every fixed and
+        # LAST read ran anyway and returned garbage; all of it
+        # must be ignored. The count itself IS recorded, so the
+        # check record can tell "empty" from "unreadable".
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogZeroFull -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 0
+        $parsed.LsaErrorArray | Should -Be 2412750843728
+        $parsed.LsaErrorStatus | Should -BeNullOrEmpty
+        $parsed.LsaErrorMessage | Should -BeNullOrEmpty
+        $parsed.LsaErrorEntries.Count | Should -Be 0
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+    }
+
+    It 'leaves the LSA fields empty when the history reads fail (round 32)' {
+        # No Evaluate line in any LSAERR block (every read errored
+        # inside `.catch`): nothing is recorded, never guessed.
+        # The NTTERMINATE block itself still parses -- a failed
+        # LSAERR read must not drop the hit.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogFailedFull -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeFalse
+        $parsed.LsaErrorCount | Should -BeNullOrEmpty
+        $parsed.LsaErrorArray | Should -BeNullOrEmpty
+        $parsed.LsaErrorStatus | Should -BeNullOrEmpty
+        $parsed.LsaErrorMessage | Should -BeNullOrEmpty
+        $parsed.LsaErrorEntries.Count | Should -Be 0
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 1
+        $parsed.LastErrorValue | Should -Be 3221226021
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+    }
+
+    It 'keeps the entry status when its message read fails (round 32)' {
+        # A partial entry block: entry 0's status came back, but
+        # the `du` failed (the message pointer was unreadable) --
+        # the status is still evidence, the message stays empty,
+        # and the block still counts as recorded.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogPartialFull -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 3
+        $parsed.LsaErrorArray | Should -Be 2412750843728
+        $parsed.LsaErrorStatus | Should -Be 3221225473
+        $parsed.LsaErrorMessage | Should -Be 'LsapInitLsa failed'
+        $parsed.LsaErrorEntries.Count | Should -Be 3
+        $parsed.LsaErrorEntries[0].Status | Should -Be 3221226021
+        $parsed.LsaErrorEntries[0].Message | Should -BeNullOrEmpty
+        $parsed.LsaErrorEntries[1].Message | Should -Be 'LsapDbInitializeServer(1) failed'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+    }
+
+    It 'promotes the last fixed entry when the LAST block fails (round 32)' {
+        # The LAST block's reads errored inside `.catch`, but
+        # the fixed block for index count-1 read the same slot
+        # -- it promotes to the last entry instead of leaving
+        # the status empty. The garbage entries 3..4 are still
+        # dropped by the count filter.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogLastFailed -Transport 'kdnet'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 3
+        $parsed.LsaErrorArray | Should -Be 2412750843728
+        $parsed.LsaErrorStatus | Should -Be 3221225473
+        $parsed.LsaErrorMessage | Should -Be 'LsapInitLsa failed'
+        $parsed.LsaErrorEntries.Count | Should -Be 3
+        $parsed.LsaErrorEntries[2].Status | Should -Be 3221225473
+        $parsed.LsaErrorEntries[2].Message | Should -Be 'LsapInitLsa failed'
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+    }
+
+    It 'names the dead process and the LSA error without any shutdown hit (round 32)' {
+        # Round 31's truncation shape: lsass exited, the LSA
+        # history was read, but the KD log ends before wininit's
+        # NtShutdownSystem call. The parser must still name the
+        # dead process (last exit overall) and the LSA error --
+        # the evidence does not depend on the shutdown hit.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogNoShutdown -Transport 'kdnet'
+        $parsed.ShutdownRequested | Should -BeFalse
+        $parsed.PowerWriteHit | Should -BeFalse
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.ProcessExitHit | Should -BeTrue
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+        $parsed.DeadProcessKiller | Should -Be 'lsass.exe'
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 3
+        $parsed.LsaErrorStatus | Should -Be 3221225473
+        $parsed.LsaErrorMessage | Should -Be 'LsapInitLsa failed'
+        $parsed.LsaErrorEntries.Count | Should -Be 3
+        $parsed.ShutdownCallerProcess | Should -BeNullOrEmpty
+    }
+
+    It 'verdict evidence names the dead process and the history with a shutdown (round 32)' {
+        # The evidence helper is the single source for the
+        # verdict's evidence lines (shutdown throw and
+        # black-screen throw both call it): dead process +
+        # killer + last error + lsa init error + the earlier
+        # history entries (all but the last, which the lsa init
+        # error line already names).
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogFull -Transport 'kdnet'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Match 'dead process \(last exit before shutdown\): lsass.exe'
+        $evidence | Should -Match 'terminated by lsass.exe'
+        $evidence | Should -Match 'last error at exit: 0xc0000225 \(ntterminate\)'
+        $evidence | Should -Match 'lsa init error: 0xc0000001 \(LsapInitLsa failed\)'
+        $evidence | Should -Match 'lsa error history: \[0\] 0xc0000225 \(LoadParameters failed\); \[1\] 0xc0000225 \(LsapDbInitializeServer\(1\) failed\)'
+    }
+
+    It 'verdict evidence names the dead process and the history without a shutdown (round 32)' {
+        # The split: the evidence lines do NOT depend on the
+        # shutdown hit. A log with no shutdown at all (round 31's
+        # truncation) still yields the same evidence -- the
+        # black-screen failure message carries it instead of
+        # dropping it.
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogNoShutdown -Transport 'kdnet'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Match 'dead process \(last exit before shutdown\): lsass.exe'
+        $evidence | Should -Match 'lsa init error: 0xc0000001 \(LsapInitLsa failed\)'
+        $evidence | Should -Match 'lsa error history: \[0\] 0xc0000225 \(LoadParameters failed\)'
+        $evidence | Should -Not -Match 'shutdown caller'
+    }
+
+    It 'verdict evidence names the empty history (round 32)' {
+        $parsed = ConvertFrom-CleanKdLog -Content $script:r32KdLogZeroFull -Transport 'kdnet'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Match 'lsa init error history empty \(count 0\)'
+        $evidence | Should -Match 'dead process \(last exit before shutdown\): lsass.exe'
+    }
+
+    It 'verdict evidence is empty when nothing was recorded (round 32)' {
+        $parsed = ConvertFrom-CleanKdLog -Content 'Connected to Windows 10 22621 x64 target at (Sat Nov 28 19:47:11.855 2026 (UTC + 0:00)), ptr64 TRUE' -Transport 'kdnet'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Be ''
+    }
+
+    It 'the shutdown throw still names the shutdown caller (round 32)' {
+        # Source-level wiring: the shutdown branch keeps the
+        # caller line gated on ShutdownRequested, while the
+        # evidence helper is called outside the gate (so the
+        # black-screen throw can reuse it).
+        $script:r32Verify | Should -Match 'live KD captured a guest-initiated shutdown'
+        $script:r32Verify | Should -Match 'Get-CleanKdVerdictEvidence'
+        $script:r32Verify | Should -Match 'shutdown caller'
+    }
+
+    It 'mock lsaerrfull then exit then shutdown wires through (round 32)' {
+        # The mock emits the full history shape (count 3, entries
+        # 0/1/2, garbage entries 3/4, LAST) after the NTTERMINATE
+        # block, then the exit sequence, then the shutdown hit.
+        # The session continues past the reads -- that is the
+        # whole point of the `.catch` guards.
+        $log = Join-Path $script:r32Work 'micpe-kd-lsaerrfull.log'
+        Write-CleanKdInitScript -InitScriptPath $script:r32KdInit | Out-Null
+        $proc = Start-R32MockKd -KdLogPath $log -InitPath $script:r32KdInit -ExtraArgs @('-bonc', '-ntterminate', '-lsaerrfull', '-processexit')
+        $state = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $script:r32KdInit -State @{} -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+        $state['Done'] | Should -BeTrue
+        $state['InitScriptRan'] | Should -BeTrue
+        $state['BuIssued'] | Should -BeTrue
+        $content = Get-Content -LiteralPath $log -Raw
+        $content | Should -Match 'NTTERMINATE HIT'
+        $content | Should -Match 'LSAERR 0'
+        $content | Should -Match 'LSAERR LAST'
+        $content | Should -Match 'LoadParameters failed'
+        $content | Should -Match 'LsapInitLsa failed'
+        $content | Should -Match 'PROCESS EXIT'
+        $content | Should -Match 'NTSHUTDOWNSYSTEM HIT'
+        $parsed = ConvertFrom-CleanKdLog -Content $content -Transport 'kdnet'
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.LsaErrorRecorded | Should -BeTrue
+        $parsed.LsaErrorCount | Should -Be 3
+        $parsed.LsaErrorArray | Should -Be 2412750843728
+        $parsed.LsaErrorStatus | Should -Be 3221225473
+        $parsed.LsaErrorMessage | Should -Be 'LsapInitLsa failed'
+        $parsed.LsaErrorEntries.Count | Should -Be 3
+        $parsed.LsaErrorEntries[0].Message | Should -Be 'LoadParameters failed'
+        $parsed.LsaErrorEntries[1].Message | Should -Be 'LsapDbInitializeServer(1) failed'
+        $parsed.LsaErrorEntries[2].Message | Should -Be 'LsapInitLsa failed'
+        $parsed.ProcessExitHit | Should -BeTrue
+        $parsed.DeadProcess | Should -Be 'csrss.exe'
+        $parsed.ShutdownCallerProcess | Should -Be 'wininit.exe'
+    }
+
+    It 'shutdown grace wait returns at once when the hit already landed (round 32)' {
+        $log = Join-Path $script:r32Work 'grace-already.log'
+        @('Connected to Windows 10 22621 x64 target', '*** NTSHUTDOWNSYSTEM HIT ***') | Set-Content -LiteralPath $log
+        Wait-CleanKdShutdown -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 | Should -BeTrue
+    }
+
+    It 'shutdown grace wait does not wait without an lsass exit (round 32)' {
+        # No PROCESS EXIT block at all: nothing is imminent, so
+        # the wait must return immediately instead of burning the
+        # timeout on a guest that is still booting.
+        $log = Join-Path $script:r32Work 'grace-noexit.log'
+        @('Connected to Windows 10 22621 x64 target', 'refs.sys loaded.') | Set-Content -LiteralPath $log
+        Wait-CleanKdShutdown -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 | Should -BeFalse
+    }
+
+    It 'shutdown grace wait waits for the hit to land (round 32)' {
+        $log = Join-Path $script:r32Work 'grace-midwait.log'
+        @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
+        $job = Start-Job -ScriptBlock { param($p) Start-Sleep -Seconds 2; Add-Content -LiteralPath $p -Value '*** NTSHUTDOWNSYSTEM HIT ***' } -ArgumentList $log
+        try {
+            Wait-CleanKdShutdown -KdLogPath $log -TimeoutSec 10 -PollIntervalSec 1 | Should -BeTrue
+        }
+        finally {
+            $null = Wait-Job -Job $job -Timeout 10 -ErrorAction SilentlyContinue
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'shutdown grace wait times out without a hit (round 32)' {
+        $log = Join-Path $script:r32Work 'grace-timeout.log'
+        @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
+        Wait-CleanKdShutdown -KdLogPath $log -TimeoutSec 3 -PollIntervalSec 1 | Should -BeFalse
+    }
+
+    It 'lsass exit detection needs a PROCESS EXIT block naming lsass (round 32)' {
+        $log = Join-Path $script:r32Work 'exit-detect.log'
+        @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
+        Test-CleanKdLsassExited -KdLogPath $log | Should -BeTrue
+        $log2 = Join-Path $script:r32Work 'exit-detect-neg.log'
+        @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: csrss.exe') | Set-Content -LiteralPath $log2
+        Test-CleanKdLsassExited -KdLogPath $log2 | Should -BeFalse
+        Test-CleanKdLsassExited -KdLogPath (Join-Path $script:r32Work 'does-not-exist.log') | Should -BeFalse
     }
 }

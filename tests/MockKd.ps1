@@ -38,6 +38,17 @@
 #     reads the history only where lsasrv.dll is loaded.
 #     Fires with -ntterminate, BEFORE -processexit at both
 #     call sites.
+#   -lsaerrfull     : append the FULL LSAERR shape the round
+#     32 command emits after the -ntterminate block -- count 3,
+#     array pointer, fixed entries 0 'LoadParameters failed'
+#     / 1 'LsapDbInitializeServer(1) failed' / 2 'LsapInitLsa
+#     failed' (all 0xC0000225 except entry 2 at 0xC0000001),
+#     garbage entries 3..4 (status 0, `du` failed), then the
+#     LAST block (entry 2 again). All SYNTHETIC example values
+#     chosen for the parser test, NOT a measured lsass
+#     failure; the shape mirrors the real round 31 log (count
+#     3, last = 'LsapInitLsa failed'). Fires with -ntterminate,
+#     BEFORE -processexit at both call sites.
 #   -lsaerrzero     : once the init script has run, append a
 #     fake *** NTTERMINATE HIT *** block plus an LSAERR block
 #     whose count is 0 -- the history is empty, so the status
@@ -121,6 +132,7 @@ $bonc = $false
 $breakOnModuleLoad = $false
 $shutdownHit = $false
 $lsaErr = $false
+$lsaErrFull = $false
 $lsaErrZero = $false
 $processExit = $false
 $ntTerminate = $false
@@ -137,6 +149,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-d') { $breakOnModuleLoad = $true }
     if ($args[$i] -eq '-shutdownhit') { $shutdownHit = $true }
     if ($args[$i] -eq '-lsaerr') { $lsaErr = $true }
+    if ($args[$i] -eq '-lsaerrfull') { $lsaErrFull = $true }
     if ($args[$i] -eq '-lsaerrzero') { $lsaErrZero = $true }
     if ($args[$i] -eq '-processexit') { $processExit = $true }
     if ($args[$i] -eq '-ntterminate') { $ntTerminate = $true }
@@ -255,6 +268,41 @@ function Add-MockKdNtTerminate {
         Add-MockKdLogLine -Line 'Evaluate expression: 2412750843728 = 00000231`c3282f50'
         Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
         Add-MockKdLogLine -Line '00000231`c3282f58  "LoadParameters failed"'
+    }
+    if ($lsaErrFull) {
+        # Round 32: the full LSAERR shape the round 32 command
+        # emits after `.reload /user` -- count 3, array pointer,
+        # fixed entries 0..2, garbage entries 3..4 (the command
+        # has no branch: it reads all five fixed slots, and the
+        # uninitialised slots past the count read back status 0
+        # with an unreadable message pointer), then the LAST
+        # block (same slot as entry 2). All SYNTHETIC example
+        # values, NOT a measured failure -- the shape mirrors
+        # the real round 31 log (count 3, last = 'LsapInitLsa
+        # failed'); the per-entry statuses are test data.
+        Add-MockKdLogLine -Line 'kd> .reload /user'
+        Add-MockKdLogLine -Line 'Loading User Symbols'
+        Add-MockKdLogLine -Line '*** LSAERR ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 3 = 00000000`00000003'
+        Add-MockKdLogLine -Line 'Evaluate expression: 2412750843728 = 00000231`c3282f50'
+        Add-MockKdLogLine -Line '*** LSAERR 0 ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
+        Add-MockKdLogLine -Line '00000231`c3282f58  "LoadParameters failed"'
+        Add-MockKdLogLine -Line '*** LSAERR 1 ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
+        Add-MockKdLogLine -Line '00000231`c3282f68  "LsapDbInitializeServer(1) failed"'
+        Add-MockKdLogLine -Line '*** LSAERR 2 ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 3221225473 = 00000000`c0000001'
+        Add-MockKdLogLine -Line '00000231`c3282f78  "LsapInitLsa failed"'
+        Add-MockKdLogLine -Line '*** LSAERR 3 ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 0 = 00000000`00000000'
+        Add-MockKdLogLine -Line 'Memory access error'
+        Add-MockKdLogLine -Line '*** LSAERR 4 ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 0 = 00000000`00000000'
+        Add-MockKdLogLine -Line 'Memory access error'
+        Add-MockKdLogLine -Line '*** LSAERR LAST ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 3221225473 = 00000000`c0000001'
+        Add-MockKdLogLine -Line '00000231`c3282f78  "LsapInitLsa failed"'
     }
 }
 
