@@ -29,25 +29,21 @@
 #     on the real round 20 micpe-kd.log (!thread names winlogon.exe,
 #     !peb lists winlogon.exe/ntdll.dll) -- the guest shuts itself
 #     down and hits the shutdown breakpoint.
-#   -panichit       : once the init script has run, append a fake
-#     PANICSYSTEMSHUTDOWN HIT block modeled on the real round 21
-#     micpe-kd.log shape -- the death worker (SystemProcessDeath
-#     Worker, Win32 Start Address 0x00007ff6db1be4d0) calling
-#     InitiatePanicSystemShutdown, with the two `du` strings
-#     (csrss.exe, C:\Windows\System32\csrss.exe), !thread naming
-#     wininit.exe, and a !process dump with csrss.exe MISSING (it
-#     is the dead process). Round 25: NO `Evaluate expression:`
-#     lines -- the function takes only the two strings, r8/r9 are
-#     not ULONG reason codes (r25 mechanism note), so the command
-#     no longer evaluates them. Fires BEFORE -shutdownhit at both
-#     call sites: the panic call is what reaches NtShutdownSystem.
-#   -wininitload    : once the init script has run, append a fake
-#     wininit.exe load event -- the `sxe ld:wininit` trap firing:
-#     the *** WININIT LOADED *** marker the -c command echoes,
-#     then a `bl` listing in which breakpoint 4 shows a resolved
-#     address (00007ff6`db1c36c0, the round 22 synthetic bound
-#     form) instead of `u`. Fires BEFORE -panichit at both call
-#     sites: the module loads before the death worker calls it.
+#   -lsaerr         : append an LSAERR block after the
+#     -ntterminate block -- the lsasrv error-history reads
+#     (count 1, array pointer, status 0xC0000225, message
+#     'LoadParameters failed'), all SYNTHETIC example values
+#     chosen for the parser test, NOT a measured lsass
+#     failure. The block is lsass-shaped: the real command
+#     reads the history only where lsasrv.dll is loaded.
+#     Fires with -ntterminate, BEFORE -processexit at both
+#     call sites.
+#   -lsaerrzero     : once the init script has run, append a
+#     fake *** NTTERMINATE HIT *** block plus an LSAERR block
+#     whose count is 0 -- the history is empty, so the status
+#     (0xDEADBEEF) and message ('GARBAGE-NOT-AN-ERROR') reads
+#     are synthetic garbage the parser must ignore. Fires
+#     BEFORE -processexit at both call sites.
 #   -processexit    : once the init script has run, append a fake
 #     process-exit sequence -- csrss.exe exits (*** PROCESS EXIT ***
 #     + the single PROCESS block `!process @rdx 0` prints, no
@@ -69,24 +65,21 @@
 #     The real round 24 log shape (TYPE mismatch + fallback dump
 #     headed by System) is covered by the parser regression test
 #     in QemuArgs.Tests.ps1, not by this mock. Fires AFTER
-#     -wininitload and BEFORE -panichit at both call sites: the
-#     exit is the trigger, the panic call is what reaches
-#     NtShutdownSystem.
-#     Round 29: the exit blocks now also carry the `*** LASTERROR
-#     ***` marker plus `Memory access error` after the Image line
-#     (the round 29 exit command reads `? poi(@teb+0x68)` after
-#     `!process @rdx 0`, and the exiting thread's Teb is 0 in the
-#     real r27/r28 logs -- the mock's exit-block `!thread` lines
-#     now show Teb 0 to match), and the `bl` listing in
-#     Add-MockKdWininitLoad gains breakpoint 5
-#     (nt!NtTerminateProcess) with the round 29 PspExitProcess
-#     command text. Round 30: both reads go through
+#     -ntterminate / -lsaerr / -lsaerrzero and BEFORE
+#     -shutdownhit at both call sites: the exit is the trigger,
+#     the panic call is what reaches NtShutdownSystem.
+#     Round 29: the mock's exit-block `!thread` lines show Teb 0
+#     to match the real r27/r28 logs (the exiting thread's Teb is
+#     0 by then). Round 30: the LastError read goes through
 #     `.catch { ? poi(poi(@$thread+0xf0)+0x68) }` (`@$thread` is
 #     the ETHREAD in kernel mode, _KTHREAD.Teb is 0xF0,
 #     _TEB.LastErrorValue is 0x68) -- `@teb` is not usable in a
 #     kernel-mode breakpoint command (round 29: `Bad register
 #     error`, guest frozen because the error terminated the whole
-#     command program and `g` never ran).
+#     command program and `g` never ran). Round 31: the exit
+#     blocks no longer carry the `*** LASTERROR ***` marker --
+#     the round 31 exit command dropped that read (five rounds
+#     of `Memory access error`, zero产出).
 #   -ntterminate    : once the init script has run, append a fake
 #     *** NTTERMINATE HIT *** block BEFORE the process-exit
 #     sequence -- the NtTerminateProcess hit precedes the
@@ -102,6 +95,8 @@
 #     but no longer takes its value -- only lsass + exit
 #     0xC0000001 counts. Fires BEFORE -processexit at both call
 #     sites. Use together with -processexit (the full chain).
+#     With -lsaerr the block is followed by the LSAERR block
+#     (count 1, synthetic status + message -- see -lsaerr).
 #   -ntterminatebadread : once the init script has run, append a
 #     fake *** NTTERMINATE HIT *** block whose read FAILS -- the
 #     caller is a kernel thread (Teb 0), so the
@@ -125,8 +120,8 @@ $noCOnBreak = $false
 $bonc = $false
 $breakOnModuleLoad = $false
 $shutdownHit = $false
-$panicHit = $false
-$wininitLoad = $false
+$lsaErr = $false
+$lsaErrZero = $false
 $processExit = $false
 $ntTerminate = $false
 $ntTerminateBadRead = $false
@@ -141,8 +136,8 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     if ($args[$i] -eq '-bonc') { $bonc = $true }
     if ($args[$i] -eq '-d') { $breakOnModuleLoad = $true }
     if ($args[$i] -eq '-shutdownhit') { $shutdownHit = $true }
-    if ($args[$i] -eq '-panichit') { $panicHit = $true }
-    if ($args[$i] -eq '-wininitload') { $wininitLoad = $true }
+    if ($args[$i] -eq '-lsaerr') { $lsaErr = $true }
+    if ($args[$i] -eq '-lsaerrzero') { $lsaErrZero = $true }
     if ($args[$i] -eq '-processexit') { $processExit = $true }
     if ($args[$i] -eq '-ntterminate') { $ntTerminate = $true }
     if ($args[$i] -eq '-ntterminatebadread') { $ntTerminateBadRead = $true }
@@ -158,87 +153,10 @@ $script:mockBpCount = 0
 $script:mockPendingLines = @()
 $script:mockScriptRan = $false
 $script:mockHitEmitted = $false
-$script:mockPanicHitEmitted = $false
-$script:mockWininitLoadEmitted = $false
 $script:mockProcessExitEmitted = $false
 $script:mockNtTerminateEmitted = $false
 $script:mockNtTerminateBadReadEmitted = $false
-
-function Add-MockKdWininitLoad {
-    # Round 23: a fake wininit.exe load event -- the `sxe
-    # ld:wininit` trap firing once the init script ran. The -c
-    # command echoes the marker, loads the symbols (`ld wininit`,
-    # PDB pre-staged), then `bl` shows the binding state:
-    # breakpoint 4 now carries a resolved address
-    # (00007ff6`db1c36c0, the round 22 synthetic bound form),
-    # not `u`. Round 24: the listing is the five-breakpoint
-    # shape -- breakpoint 3 is nt!PspExitProcess
-    # (fffff803`3ae9c594 = mock kernel base 0xfffff803`3a800000
-    # + RVA 0x69c594), and the NtShutdownSystem command carries
-    # the `.reload /user; k` pair. Emitted once, only after the
-    # init script ran.
-    if ($script:mockWininitLoadEmitted) { return }
-    $script:mockWininitLoadEmitted = $true
-    Add-MockKdLogLine -Line '*** WININIT LOADED ***'
-    Add-MockKdLogLine -Line '     0 e Disable Clear  fffff803`3a828f20     0001 (0001) nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
-    Add-MockKdLogLine -Line '     1 e Disable Clear  fffff803`3a9f4c90     0001 (0001) nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
-    Add-MockKdLogLine -Line '     2 e Disable Clear  fffff803`3a8f943c     0001 (0001) nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-    Add-MockKdLogLine -Line '     3 e Disable Clear  fffff803`3ae9c594     0001 (0001) nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; .echo *** LASTERROR ***; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; g"'
-    Add-MockKdLogLine -Line '     4 e Disable Clear  00007ff6`db1c36c0     0001 (0001) wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
-    Add-MockKdLogLine -Line '     5 e Disable Clear  fffff803`3a9f5000     0001 (0001) nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; g"'
-}
-
-function Add-MockKdPanicHit {
-    # Round 22: a fake PANICSYSTEMSHUTDOWN HIT block, modeled on
-    # the real round 21 micpe-kd.log shape -- the thread that calls
-    # NtShutdownSystem is wininit's SystemProcessDeathWorker (Win32
-    # Start Address 0x00007ff6db1be4d0, thread Cid 027c.0350), so
-    # the panic call happens first: this block names the dead
-    # process (the `du` strings: csrss.exe and its full path --
-    # modeled, the real strings are unknown; the mock only proves
-    # the wiring), then !thread (Owning Process wininit.exe) and
-    # a !process dump that is MISSING csrss.exe (it died -- that
-    # is why wininit panics). Round 25: no `Evaluate expression:`
-    # lines -- r8/r9 are not parameters, the command does not
-    # evaluate them.
-    # Emitted once, only after the init script ran (so the
-    # breakpoints were actually set).
-    if ($script:mockPanicHitEmitted) { return }
-    $script:mockPanicHitEmitted = $true
-    Add-MockKdLogLine -Line '*** PANICSYSTEMSHUTDOWN HIT ***'
-    Add-MockKdLogLine -Line ' # Child-SP          RetAddr               Call Site'
-    Add-MockKdLogLine -Line '00 ffff800b`47a77a60 fffff804`437f4c90     wininit!InitiatePanicSystemShutdown'
-    Add-MockKdLogLine -Line '01 ffff800b`47a77b00 00007ff6`db1c3905     wininit!SystemProcessDeathWorker+0x1a0'
-    Add-MockKdLogLine -Line '02 00000098`aef7f618 00000000`00000000     ntdll!RtlUserThreadStart+0x28'
-    Add-MockKdLogLine -Line 'rax=fffff802583f4c90 rbx=ffff8009b86e4080 rcx=0000000000000001'
-    Add-MockKdLogLine -Line 'rdx=0000000000000000 rsi=00000098aef7f728 rdi=0000000000000000'
-    Add-MockKdLogLine -Line 'rip=fffff802583f4c90 rsp=ffffa9088723f9d8 rbp=ffffa9088723fa60'
-    Add-MockKdLogLine -Line ' r8=00000098aef7f518  r9=0000000000000000 r10=fffff802583f4c90'
-    Add-MockKdLogLine -Line 'r11=0000000000527e20 r12=0000000000000000 r13=00007ff6dc172208'
-    Add-MockKdLogLine -Line 'r14=0000000000000001 r15=0000000000000001'
-    Add-MockKdLogLine -Line 'iopl=0         nv up ei pl zr na po nc'
-    Add-MockKdLogLine -Line 'cs=0010  ss=0018  ds=002b  es=002b  fs=0053  gs=002b             efl=00040246'
-    Add-MockKdLogLine -Line 'wininit!InitiatePanicSystemShutdown:'
-    Add-MockKdLogLine -Line '00007ff6`db1c36c0 48895c2410      mov     qword ptr [rsp+10h],rbx'
-    Add-MockKdLogLine -Line 'csrss.exe'
-    Add-MockKdLogLine -Line 'C:\Windows\System32\csrss.exe'
-    Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 027c.0350  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
-    Add-MockKdLogLine -Line 'Not impersonating'
-    Add-MockKdLogLine -Line 'DeviceMap                 ffff8009b851a080'
-    Add-MockKdLogLine -Line 'Owning Process            ffff8009b851a080       Image:         wininit.exe'
-    Add-MockKdLogLine -Line 'Attached Process          N/A            Image:         N/A'
-    Add-MockKdLogLine -Line 'Wait Start TickCount      182835891      Ticks: 0'
-    Add-MockKdLogLine -Line 'Context Switch Count      5989           IdealProcessor: 3'
-    Add-MockKdLogLine -Line 'Win32 Start Address 0x00007ff6db1be4d0'
-    Add-MockKdLogLine -Line 'Stack Init ffff95818476add0 Current ffff958184769d30'
-    Add-MockKdLogLine -Line 'Base ffff95818476b000 Limit ffff958184765000 Call 0000000000000000'
-    Add-MockKdLogLine -Line '**** NT ACTIVE PROCESS DUMP ****'
-    Add-MockKdLogLine -Line 'PROCESS ffff8009b851a080'
-    Add-MockKdLogLine -Line '    SessionId: 1  Cid: 027c    Peb: 98aea38000  ParentCid: 0274'
-    Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
-    Add-MockKdLogLine -Line '    Image: wininit.exe'
-    Add-MockKdLogLine -Line 'Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all symbol tables.'
-}
+$script:mockNtTerminateLsaErrZeroEmitted = $false
 
 function Add-MockKdShutdownHit {
     # Round 21: a fake NTSHUTDOWNSYSTEM HIT block, modeled on the
@@ -325,6 +243,19 @@ function Add-MockKdNtTerminate {
     Add-MockKdLogLine -Line 'Evaluate expression: -1 = ffffffff`ffffffff'
     Add-MockKdLogLine -Line 'Evaluate expression: 3221225473 = 00000000`c0000001'
     Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
+    if ($lsaErr) {
+        # Round 31: the LSAERR block the round 31 command emits
+        # after `.reload /user` -- count 1, array pointer, last
+        # status 0xC0000225, message 'LoadParameters failed'.
+        # All SYNTHETIC example values, NOT a measured failure.
+        Add-MockKdLogLine -Line 'kd> .reload /user'
+        Add-MockKdLogLine -Line 'Loading User Symbols'
+        Add-MockKdLogLine -Line '*** LSAERR ***'
+        Add-MockKdLogLine -Line 'Evaluate expression: 1 = 00000000`00000001'
+        Add-MockKdLogLine -Line 'Evaluate expression: 2412750843728 = 00000231`c3282f50'
+        Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
+        Add-MockKdLogLine -Line '00000231`c3282f58  "LoadParameters failed"'
+    }
 }
 
 function Add-MockKdNtTerminateBadRead {
@@ -346,6 +277,32 @@ function Add-MockKdNtTerminateBadRead {
     Add-MockKdLogLine -Line 'Evaluate expression: -1 = ffffffff`ffffffff'
     Add-MockKdLogLine -Line 'Evaluate expression: 0 = 00000000`00000000'
     Add-MockKdLogLine -Line 'Memory access error'
+}
+
+function Add-MockKdNtTerminateLsaErrZero {
+    # Round 31: a fake NTTERMINATE HIT block plus an LSAERR block
+    # whose count is 0 -- the history is empty, so the status
+    # (0xDEADBEEF) and message ('GARBAGE-NOT-AN-ERROR') reads are
+    # synthetic garbage the parser must ignore. Same csrss.exe
+    # block shape as Add-MockKdNtTerminate; the LSAERR values are
+    # SYNTHETIC, NOT a measured failure. Fires BEFORE -processexit
+    # at both call sites.
+    if ($script:mockNtTerminateLsaErrZeroEmitted) { return }
+    $script:mockNtTerminateLsaErrZeroEmitted = $true
+    Add-MockKdLogLine -Line '*** NTTERMINATE HIT ***'
+    Add-MockKdLogLine -Line 'THREAD ffff8009b851a080  Cid 022c.02a0  Teb: 00000098aef7f000 Win32Thread: 0000000000000000 RUNNING on processor 0'
+    Add-MockKdLogLine -Line 'Not impersonating'
+    Add-MockKdLogLine -Line 'Owning Process            ffff8009b851a080       Image:         csrss.exe'
+    Add-MockKdLogLine -Line 'Evaluate expression: -1 = ffffffff`ffffffff'
+    Add-MockKdLogLine -Line 'Evaluate expression: 3221225473 = 00000000`c0000001'
+    Add-MockKdLogLine -Line 'Evaluate expression: 3221226021 = 00000000`c0000225'
+    Add-MockKdLogLine -Line 'kd> .reload /user'
+    Add-MockKdLogLine -Line 'Loading User Symbols'
+    Add-MockKdLogLine -Line '*** LSAERR ***'
+    Add-MockKdLogLine -Line 'Evaluate expression: 0 = 00000000`00000000'
+    Add-MockKdLogLine -Line 'Evaluate expression: 2412750843728 = 00000231`c3282f50'
+    Add-MockKdLogLine -Line 'Evaluate expression: 3735928559 = 00000000`deadbeef'
+    Add-MockKdLogLine -Line '00000000`deadbeef  "GARBAGE-NOT-AN-ERROR"'
 }
 
 function Add-MockKdProcessExit {
@@ -379,7 +336,7 @@ function Add-MockKdProcessExit {
     # stay empty. The real round 24 log shape (TYPE mismatch +
     # fallback dump headed by System) is covered by the parser
     # regression test in QemuArgs.Tests.ps1, not by this mock.
-    # Fires AFTER -wininitload and BEFORE -panichit at both call
+    # Fires AFTER -ntterminate / -lsaerr / -lsaerrzero at both call
     # sites: the exit is the trigger, the panic call is what
     # reaches NtShutdownSystem.
     if ($script:mockProcessExitEmitted) { return }
@@ -414,8 +371,6 @@ function Add-MockKdProcessExit {
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
     Add-MockKdLogLine -Line '    Image: csrss.exe'
-    Add-MockKdLogLine -Line '*** LASTERROR ***'
-    Add-MockKdLogLine -Line 'Memory access error'
     Add-MockKdLogLine -Line '*** NTSHUTDOWNSYSTEM HIT ***'
     Add-MockKdLogLine -Line ' # Child-SP          RetAddr               Call Site'
     Add-MockKdLogLine -Line '00 ffffa908`8723f9d8 fffff802`5823dce5     nt!NtShutdownSystem'
@@ -494,8 +449,6 @@ function Add-MockKdProcessExit {
     Add-MockKdLogLine -Line '    SessionId: 1  Cid: 0278    Peb: 98aea38000  ParentCid: 0274'
     Add-MockKdLogLine -Line '    DirBase: 111499000  ObjectTable: ffffe50216caf9c0  HandleCount: 130.'
     Add-MockKdLogLine -Line '    Image: wininit.exe'
-    Add-MockKdLogLine -Line '*** LASTERROR ***'
-    Add-MockKdLogLine -Line 'Memory access error'
 }
 
 function Invoke-MockKdScriptLine {
@@ -580,13 +533,6 @@ if (-not $noConnect) {
     }
 }
 
-if ($wininitLoad -and $script:mockScriptRan) {
-    # The init script ran at connect (e.g. -bonc): wininit.exe
-    # loads next, the `sxe ld:wininit` trap fires, the symbols
-    # load and the deferred breakpoint binds -- before the death
-    # worker can call into it.
-    Add-MockKdWininitLoad
-}
 if ($ntTerminate -and $script:mockScriptRan) {
     # The init script ran at connect (e.g. -bonc): the guest
     # reaches NtTerminateProcess first, then the process exits.
@@ -599,15 +545,17 @@ if ($ntTerminateBadRead -and $script:mockScriptRan) {
     # session must continue to the process exit.
     Add-MockKdNtTerminateBadRead
 }
+if ($lsaErrZero -and $script:mockScriptRan) {
+    # The init script ran at connect (e.g. -bonc): the guest
+    # reaches NtTerminateProcess, and the LSA error history is
+    # empty (count 0) -- the garbage status/message reads must
+    # be ignored by the parser.
+    Add-MockKdNtTerminateLsaErrZero
+}
 if ($processExit -and $script:mockScriptRan) {
     # The init script ran at connect (e.g. -bonc): a process
     # exits first, then the guest shuts itself down.
     Add-MockKdProcessExit
-}
-if ($panicHit -and $script:mockScriptRan) {
-    # The init script ran at connect (e.g. -bonc): the guest runs
-    # on, wininit panics first, then reaches NtShutdownSystem.
-    Add-MockKdPanicHit
 }
 if ($shutdownHit -and $script:mockScriptRan) {
     # The init script ran at connect (e.g. -bonc): the guest runs
@@ -647,11 +595,6 @@ while ($true) {
         # sends the init lines one by one).
         $null = Invoke-MockKdScriptLine -Line $t
     }
-    if ($wininitLoad -and $script:mockScriptRan) {
-        # The init script ran at this break-in (e.g. a .break after
-        # connect): wininit.exe loads next and the trap fires.
-        Add-MockKdWininitLoad
-    }
     if ($ntTerminate -and $script:mockScriptRan) {
         # The init script ran at this break-in (e.g. a .break after
         # connect): the guest reaches NtTerminateProcess first,
@@ -666,17 +609,18 @@ while ($true) {
         # the process exit.
         Add-MockKdNtTerminateBadRead
     }
+    if ($lsaErrZero -and $script:mockScriptRan) {
+        # The init script ran at this break-in (e.g. a .break after
+        # connect): the guest reaches NtTerminateProcess, and the
+        # LSA error history is empty (count 0) -- the garbage
+        # status/message reads must be ignored by the parser.
+        Add-MockKdNtTerminateLsaErrZero
+    }
     if ($processExit -and $script:mockScriptRan) {
         # The init script ran at this break-in (e.g. a .break after
         # connect): a process exits first, then the guest shuts
         # itself down.
         Add-MockKdProcessExit
-    }
-    if ($panicHit -and $script:mockScriptRan) {
-        # The init script ran at this break-in (e.g. a .break after
-        # connect): wininit panics first, then reaches
-        # NtShutdownSystem.
-        Add-MockKdPanicHit
     }
     if ($shutdownHit -and $script:mockScriptRan) {
         # The init script ran at this break-in (e.g. a .break after

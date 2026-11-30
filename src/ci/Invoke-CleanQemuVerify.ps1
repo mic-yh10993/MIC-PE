@@ -1998,6 +1998,11 @@ function Write-CleanKdInitScript {
     # at the NEXT boot -- a boot-time flag, unrelated to
     # user-mode load events; the forum claim that it enables sxe
     # to report them has no Microsoft documentation behind it.
+    # Round 31: the trap and the panic breakpoint are DELETED
+    # (nine rounds deferred, zero产出 -- no user-mode load event
+    # ever reached the debugger; see the Round 31 comment
+    # below). The r23 narrative above is the history of why the
+    # trap was added, not the current design.
     # Round 24: the round 23 trap never fired either -- the r22
     # AND r23 kd.logs have ZERO user-mode module-load
     # notifications (0 ModLoad / reload / sxe lines; only two
@@ -2119,16 +2124,49 @@ function Write-CleanKdInitScript {
     # cache before the session (Invoke-CleanLsassSymbolPrestage,
     # same shape as the round 22 wininit pre-stage) so the reload
     # does not stall on a live msdl download.
+    # Round 31: two deletions and one addition, all argued in
+    # r31-diag/mechanism-note.md §6-§7. (1) The wininit panic
+    # breakpoint, the `sxe ld:wininit` trap and the bare `ld
+    # wininit` are DELETED: nine rounds deferred, zero产出 -- a
+    # user-mode module-load event never reaches a kernel
+    # debugger (r22-r30 kd.logs: 0 ModLoad lines), so the
+    # deferred `bu` can never bind and the trap can never fire.
+    # What the panic breakpoint alone could add (dead-process
+    # name) is already covered by the verdict's PROCESS EXIT
+    # scan, and the panic caller is already resolved live by
+    # the NtShutdownSystem command's `.reload /user; k`. The
+    # wininit.pdb pre-stage stays (that command's reload needs
+    # it). (2) The PspExitProcess LASTERROR read is DELETED:
+    # five rounds, five `Memory access error`s (the exiting
+    # thread's Teb is 0 by then) -- zero产出, and the value it
+    # would have read is the same overwritten TEB value the
+    # round 30 mechanism note already disqualified. The exit
+    # breakpoint itself stays: the exit stack is the dead
+    # process evidence. (3) The NtTerminateProcess breakpoint
+    # gains the LSA error-history reads: after the LastError
+    # read it runs `.reload /user` (lsasrv is a user-mode
+    # module -- the same reload the exit and shutdown commands
+    # already rely on) and reads lsasrv's LsapSetErrorInfo
+    # history -- count at lsasrv+0x177c48, array pointer at
+    # lsasrv+0x177c40, last entry status and message. The
+    # history is written at failure time inside LsapInitLsa and
+    # the exit path never calls LsapSetErrorInfo, so the status
+    # it holds is the true init failure, not an overwritten TEB
+    # value. Each read is `.catch`-guarded (a failed read must
+    # never swallow `g` -- round 29). The offset arithmetic is
+    # fully parenthesised: the MASM expression evaluator has NO
+    # operator precedence (strict left-to-right), so
+    # `A + (B - 1) * 0x10` would compute `(A + B - 1) * 0x10`.
+    # Count 0 still runs the status/message reads (the command
+    # has no branch) -- they read array[-16] garbage, and the
+    # parser must ignore them when the count is 0.
     $initLines = @(
         '.echo *** KD-INIT START ***'
         'bu nt!KeBugCheckEx ".echo *** KEBUGCHECKEX HIT ***; r; ? @rcx; ? @rdx; ? @r8; ? @r9; ? poi(@rsp+0x20); du poi(@r8+8); du poi(@r9+8); g"'
         'bu nt!NtShutdownSystem ".echo *** NTSHUTDOWNSYSTEM HIT ***; k; r; .reload /user; k; !thread; !peb; !process 0 0; g"'
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
-        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; .echo *** LASTERROR ***; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; g"'
-        'sxe -c ".echo *** WININIT LOADED ***; ld wininit; bl; g" ld:wininit'
-        'bu wininit!InitiatePanicSystemShutdown ".echo *** PANICSYSTEMSHUTDOWN HIT ***; k; r; du poi(@rcx+8); du poi(@rdx+8); !thread; !process 0 0; g"'
-        'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; g"'
-        'ld wininit'
+        'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
+        'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -3799,11 +3837,6 @@ function ConvertFrom-CleanKdLog {
         PowerWriteHit   = $false
         ShutdownCallerProcess = $null
         ShutdownStrings = @()
-        PanicShutdownHit = $false
-        PanicShutdownCaller = $null
-        PanicShutdownStrings = @()
-        WininitLoaded = $false
-        WininitBreakpointBound = $false
         ProcessExitHit = $false
         ProcessExitImages = @()
         ProcessExitKillers = @()
@@ -3814,6 +3847,23 @@ function ConvertFrom-CleanKdLog {
         NtTerminateBlocks = @()
         LastErrorValue = $null
         LastErrorSource = $null
+        # Round 31: the lsasrv LSA error-history reads (see
+        # Write-CleanKdInitScript). LsaErrorRecorded = a ***
+        # LSAERR *** block yielded a count reading at all;
+        # LsaErrorCount = the history entry count (0 means the
+        # history is empty, i.e. the failure is NOT in
+        # LsapInitLsa); LsaErrorArray = the history array
+        # pointer; LsaErrorStatus / LsaErrorMessage = the last
+        # entry, only when the count is > 0 (at count 0 the
+        # status/message reads return array[-16] garbage and
+        # must be ignored). The panic / wininit-load fields are
+        # deleted with the round 31 init-script change (the panic
+        # breakpoint and the load trap are gone).
+        LsaErrorRecorded = $false
+        LsaErrorCount = $null
+        LsaErrorArray = $null
+        LsaErrorStatus = $null
+        LsaErrorMessage = $null
         PanicCallerResolved = $false
         Reason          = 'KD log is empty (cdb produced no output)'
     }
@@ -3845,33 +3895,12 @@ function ConvertFrom-CleanKdLog {
         # shut down without NtShutdownSystem).
         if ($l -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $result.ShutdownRequested = $true }
         if ($l -match '^\s*\*\*\* HALPPOWERWRITERESETCOMMAND HIT \*\*\*\s*$') { $result.PowerWriteHit = $true }
-        # Round 22 (seed rerun 22): the panic breakpoint -- the
-        # death worker calling InitiatePanicSystemShutdown, one
-        # level up from NtShutdownSystem.
-        if ($l -match '^\s*\*\*\* PANICSYSTEMSHUTDOWN HIT \*\*\*\s*$') { $result.PanicShutdownHit = $true }
-        # Round 23 (seed rerun 23): the wininit load trap. The
-        # `sxe ld:wininit` -c command echoes the marker when
-        # wininit.exe loads, then `bl` prints the binding state:
-        # the wininit breakpoint shows a resolved address when the
-        # deferred `bu` bound, `u` when it stayed deferred (the
-        # round 22 failure -- the init `bl` already showed `u`,
-        # and no load event ever arrived). The marker regex is
-        # anchored like the HIT markers, so the `sxe` command echo
-        # (which carries the marker text inside its quotes,
-        # prefixed by `kd>`) cannot false-positive it. The `bl`
-        # line regex takes only a hex address (with the backtick
-        # separator); `u` is not hex, so a deferred line never
-        # matches.
-        if ($l -match '^\s*\*\*\* WININIT LOADED \*\*\*\s*$') { $result.WininitLoaded = $true }
-        # Round 24: wininit is breakpoint 4 now (the PspExitProcess
-        # breakpoint took 3), and the number must not be trusted --
-        # match by NAME, so a future renumbering cannot mistake
-        # another breakpoint's resolved address for wininit's.
-        # The `bu` definition line and the break banner also carry
-        # the name, but neither has the `e Disable Clear` shape, so
-        # they cannot false-match.
-        $bm = [regex]::Match($l, '^\s*\d+\s+e\s+Disable\s+Clear\s+([0-9a-fA-F`]+)\s+0001')
-        if ($bm.Success -and $l -match 'wininit!InitiatePanicSystemShutdown') { $result.WininitBreakpointBound = $true }
+        # Round 31: the PANICSYSTEMSHUTDOWN HIT, WININIT LOADED
+        # and `bl` binding matches are DELETED with the panic
+        # breakpoint and the load trap (nine rounds deferred,
+        # zero产出 -- r31-diag/mechanism-note.md §7). A log
+        # carrying the old markers must not resurrect the
+        # fields, which are deleted from the result object.
         # Round 24: the resolved panic-caller frame. After
         # `.reload /user` the second `k` prints the user-mode
         # frames with symbols (wininit!InitiatePanicSystemShutdown
@@ -3977,15 +4006,16 @@ function ConvertFrom-CleanKdLog {
     # NtTerminateProcess call (first hit: smss exit 0), so a
     # stale value off any other process -- or lsass with any
     # other exit code -- is recorded on its block but never
-    # becomes the verdict value. The PspExitProcess fallback
-    # applies only when no eligible NtTerminateProcess value
-    # exists. poi() reads 8 bytes but LastErrorValue is a ULONG,
-    # so only the low 32 bits are kept (the high 4 bytes are
+    # becomes the verdict value. Round 31: the PspExitProcess
+    # fallback is DELETED with its read (five rounds of `Memory
+    # access error`, zero产出) -- LastErrorValue now comes only
+    # from an eligible NtTerminateProcess block. poi() reads 8
+    # bytes but LastErrorValue is a ULONG, so only the low 32
+    # bits are kept (the high 4 bytes are
     # CountOfOwnedCriticalSections). The lsass block wins when
     # several processes terminated (lsass is the one that matters);
     # otherwise nothing is taken (no fallback to the last block).
     $ntBlocks = [System.Collections.Generic.List[pscustomobject]]::new()
-    $pspexitLastError = $null
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^\s*\*\*\* NTTERMINATE HIT \*\*\*\s*$') {
             $evals = [System.Collections.Generic.List[pscustomobject]]::new()
@@ -4020,16 +4050,54 @@ function ConvertFrom-CleanKdLog {
                 })
             }
         }
-        elseif ($lines[$i] -match '^\s*\*\*\* LASTERROR \*\*\*\s*$') {
+        elseif ($lines[$i] -match '^\s*\*\*\* LSAERR \*\*\*\s*$') {
+            # Round 31: the lsasrv error-history reads. The block
+            # holds up to three `Evaluate expression:` lines in
+            # fixed order (count, array pointer, last-entry
+            # status) and one `du` line with the last-entry
+            # message in double quotes. The scan breaks on the
+            # next `***` marker, like the NTTERMINATE scan. A
+            # block with no Evaluate line (every read failed
+            # inside `.catch`, e.g. lsasrv not loaded in this
+            # process) records nothing and must not clear an
+            # earlier recorded block -- the last RECORDED block
+            # wins. Count 0 means the history is empty: the
+            # status/message reads still ran (the command has no
+            # branch) and returned array[-16] garbage, so both
+            # are ignored even when the log carries them.
+            $evals = [System.Collections.Generic.List[pscustomobject]]::new()
+            $msg = $null
             for ($j = $i + 1; $j -lt $lines.Count; $j++) {
                 if ($lines[$j] -match '^\s*\*\*\* .* \*\*\*\s*$') { break }
-                $m = [regex]::Match($lines[$j], 'Evaluate expression:\s*-?\d+\s*=\s*([0-9a-fA-F`]+)')
+                $m = [regex]::Match($lines[$j], 'Evaluate expression:\s*(-?\d+)\s*=\s*([0-9a-fA-F`]+)')
                 if ($m.Success) {
-                    $hex = $m.Groups[1].Value.Replace('`', '').ToLowerInvariant()
-                    if ($hex.Length -ge 8) { $hex = $hex.Substring($hex.Length - 8) }
-                    $pspexitLastError = [long]([Convert]::ToUInt32($hex, 16))
-                    break
+                    $evals.Add([pscustomobject]@{ Dec = $m.Groups[1].Value; Hex = $m.Groups[2].Value.Replace('`', '').ToLowerInvariant() })
+                    continue
                 }
+                if ($null -eq $msg) {
+                    $qm = [regex]::Match($lines[$j], '"([^"]+)"')
+                    if ($qm.Success) { $msg = $qm.Groups[1].Value }
+                }
+            }
+            if ($evals.Count -ge 1) {
+                $count = [long]$evals[0].Dec
+                $array = $null
+                if ($evals.Count -ge 2) {
+                    $array = [long]([Convert]::ToUInt64($evals[1].Hex, 16))
+                }
+                $status = $null
+                $message = $null
+                if ($count -gt 0 -and $evals.Count -ge 3) {
+                    $lowHex = $evals[2].Hex
+                    if ($lowHex.Length -ge 8) { $lowHex = $lowHex.Substring($lowHex.Length - 8) }
+                    $status = [long]([Convert]::ToUInt32($lowHex, 16))
+                    $message = $msg
+                }
+                $result.LsaErrorRecorded = $true
+                $result.LsaErrorCount = $count
+                $result.LsaErrorArray = $array
+                $result.LsaErrorStatus = $status
+                $result.LsaErrorMessage = $message
             }
         }
     }
@@ -4046,10 +4114,6 @@ function ConvertFrom-CleanKdLog {
         $chosenNt = $eligibleNt[$eligibleNt.Count - 1]
         $result.LastErrorValue = $chosenNt.LastErrorValue
         $result.LastErrorSource = 'ntterminate'
-    }
-    elseif ($null -ne $pspexitLastError) {
-        $result.LastErrorValue = $pspexitLastError
-        $result.LastErrorSource = 'pspexit'
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
@@ -4119,56 +4183,11 @@ function ConvertFrom-CleanKdLog {
             }
         }
     }
-    # Round 22 (seed rerun 22): name the panic trigger. The
-    # InitiatePanicSystemShutdown breakpoint runs `du poi(@rcx+8)`
-    # / `du poi(@rdx+8)` (the two UNICODE_STRING arguments -- the
-    # dead process name / message), then `!thread` (Owning
-    # Process) and `!process`. Round 25: the function takes ONLY
-    # those two arguments -- r8/r9 are scratch inside it, not
-    # ULONG reason codes (r25 mechanism note) -- so the command
-    # no longer evaluates them and the parser no longer collects
-    # `Evaluate expression:` lines here; there is no
-    # PanicShutdownUlongs field anymore. (The `k` frame's Args to
-    # Child are shadow-space residue, not the panic arguments --
-    # no parser rule reads them either.) Scan only the block from
-    # the HIT marker to the `!process` dump header (or the next
-    # HIT marker): the `kd> bu ...` command echo contains the
-    # marker text inside its quotes but no such lines. String
-    # lines are single tokens with no whitespace: the `k` frames
-    # and `r` lines all have spaces or `=`, and the break banner
-    # (`wininit!InitiatePanicSystemShutdown:`) carries a `!` --
-    # it is a function label, not a `du` string, and must not be
-    # collected as the dead-process name. A `du` on an unreadable
-    # pointer prints `????...` (skipped) or an error line with
-    # spaces (skipped) -- the strings then stay empty, never
-    # guessed. At most two strings are kept, in log order.
-    if ($result.PanicShutdownHit) {
-        $panicIdx = -1
-        for ($i = 0; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '^\s*\*\*\* PANICSYSTEMSHUTDOWN HIT \*\*\*\s*$') { $panicIdx = $i; break }
-        }
-        if ($panicIdx -ge 0) {
-            $strings = [System.Collections.Generic.List[string]]::new()
-            $pastThread = $false
-            for ($i = $panicIdx + 1; $i -lt $lines.Count -and ($i - $panicIdx) -le 80; $i++) {
-                $t = $lines[$i]
-                if ($t -match '^\s*\*\*\*\* NT ACTIVE PROCESS DUMP \*\*\*\*') { break }
-                if ($t -match '^\s*\*\*\* .* HIT \*\*\*\s*$') { break }
-                if ($t -match '^THREAD ') { $pastThread = $true }
-                if (-not $pastThread) {
-                    $s = $t.Trim()
-                    if ($strings.Count -lt 2 -and $s -match '^\S+$' -and $s -notmatch '!' -and $s -notmatch '^\?+$' -and $s -notmatch '^\*\*\*' -and $s -notmatch '^0x' -and $s -notmatch '=') {
-                        $strings.Add($s)
-                    }
-                }
-                if ($null -eq $result.PanicShutdownCaller) {
-                    $m = [regex]::Match($t, 'Owning Process\s+\S+\s+Image:\s+(\S+)')
-                    if ($m.Success) { $result.PanicShutdownCaller = $m.Groups[1].Value }
-                }
-            }
-            $result.PanicShutdownStrings = $strings.ToArray()
-        }
-    }
+    # Round 31: the panic-trigger extraction above is DELETED
+    # with the panic breakpoint itself (nine rounds deferred,
+    # zero产出 -- r31-diag/mechanism-note.md §7). The dead
+    # process is already named by the PROCESS EXIT scan and the
+    # panic caller by the shutdown block's second `k`.
     $result.BrokeIn = ($markerIdx -ge 0)
     # Bugcheck banner (cdb prints it when it breaks in on the bugcheck):
     #   *** Fatal System Error: 0x0000005a
@@ -5308,33 +5327,16 @@ try {
         # Round 21: name the caller in the verdict when the parser
         # found one (from the !thread Owning Process line).
         $caller = if ($kdShutdown.ShutdownCallerProcess) { ('; shutdown caller: {0}' -f $kdShutdown.ShutdownCallerProcess) } else { '' }
-        # Round 22: name the panic trigger when the
-        # InitiatePanicSystemShutdown breakpoint fired first -- the
-        # `du` strings (dead process name / message) and/or the
-        # panic caller. Empty strings mean the trigger is still
-        # unknown, not that there was none.
+        # Round 31: the panic-trigger branch and the wininit
+        # load-event branch are DELETED with the panic breakpoint
+        # and the load trap (nine rounds deferred, zero产出).
+        # Only the ShutdownStrings fallback stays: the shutdown
+        # command read the same two strings off the trap frame
+        # in round 26 logs, so an old log still names its
+        # trigger that way.
         $panic = ''
-        if ($kdShutdown.PanicShutdownHit) {
-            $what = @()
-            if ($kdShutdown.PanicShutdownStrings -and $kdShutdown.PanicShutdownStrings.Count -gt 0) { $what += ($kdShutdown.PanicShutdownStrings -join ', ') }
-            if ($kdShutdown.PanicShutdownCaller) { $what += ('panic caller: {0}' -f $kdShutdown.PanicShutdownCaller) }
-            if ($what.Count -gt 0) { $panic = ('; panic shutdown trigger: {0}' -f ($what -join '; ')) }
-        }
-        elseif ($kdShutdown.ShutdownStrings -and $kdShutdown.ShutdownStrings.Count -gt 0) {
-            # Round 26: the panic breakpoint never fired (still
-            # deferred), but the shutdown command read the same
-            # two panic strings off the trap frame -- the dead
-            # process name / message, same meaning as the panic
-            # breakpoint's `du` read.
+        if ($kdShutdown.ShutdownStrings -and $kdShutdown.ShutdownStrings.Count -gt 0) {
             $panic = ('; panic shutdown trigger: {0}' -f ($kdShutdown.ShutdownStrings -join ', '))
-        }
-        elseif ($kdShutdown.WininitLoaded) {
-            # Round 23: the load trap fired but the panic
-            # breakpoint never did -- name the binding state so
-            # the check record can tell "trap fired, breakpoint
-            # bound, but never hit" from "trap never fired".
-            $bound = if ($kdShutdown.WininitBreakpointBound) { 'bound' } else { 'still deferred' }
-            $panic = ('; wininit load event fired, panic breakpoint {0}' -f $bound)
         }
         # Round 24: name the dead process when the parser found
         # one -- the last process exit before the shutdown hit.
@@ -5357,6 +5359,27 @@ try {
         # out of the verdict).
         if ($kdShutdown.LastErrorValue) {
             $dead += ('; last error at exit: 0x{0:x8} ({1})' -f $kdShutdown.LastErrorValue, $kdShutdown.LastErrorSource)
+        }
+        # Round 31: name the LSA init error when the
+        # NtTerminateProcess breakpoint read the lsasrv error
+        # history (LsapSetErrorInfo): the last entry's status and
+        # message name the failing sub-call inside LsapInitLsa.
+        # A count of 0 means the history is empty -- the failure
+        # is NOT in LsapInitLsa -- and is worth naming too, so the
+        # check record can tell "empty" from "unreadable" (no
+        # LSAERR block at all).
+        if ($kdShutdown.LsaErrorRecorded) {
+            if ($kdShutdown.LsaErrorCount -gt 0) {
+                if ($kdShutdown.LsaErrorMessage) {
+                    $dead += ('; lsa init error: 0x{0:x8} ({1})' -f $kdShutdown.LsaErrorStatus, $kdShutdown.LsaErrorMessage)
+                }
+                else {
+                    $dead += ('; lsa init error: 0x{0:x8} (message unreadable)' -f $kdShutdown.LsaErrorStatus)
+                }
+            }
+            else {
+                $dead += '; lsa init error history empty (count 0)'
+            }
         }
         # Round 26: name only the shutdown path that actually
         # fired. The round 25 verdict wrote
