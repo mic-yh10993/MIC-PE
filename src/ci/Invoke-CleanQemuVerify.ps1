@@ -3213,6 +3213,64 @@ function Test-CleanTcpPort {
     }
 }
 
+function Test-CleanUdpPortFree {
+    # Round 43: is UDP $Port free to bind? A real bind test, not a
+    # weak check: an IPv6 dual-mode socket bound to [::]:$Port also
+    # reserves the IPv4 side, so it detects an occupant on either
+    # stack -- the same two binds kd.exe does when it starts
+    # (r42: `Port 50002 in use by OS` twice, IPv6 then IPv4).
+    # Returns $true when free, $false when another socket holds
+    # the port. Never throws: an inconclusive check fails OPEN
+    # (returns $true) -- the check is advisory, kd.exe's own start
+    # is the real test, and a check failure must not itself block
+    # a session. IPv6 unavailable falls back to an IPv4-only bind.
+    # Round 43 gotcha: the parameterless UdpClient constructor
+    # builds an IPv4 socket on this .NET, and setting DualMode on
+    # it throws `This protocol version is not supported` -- the
+    # socket must be built explicitly as InterNetworkV6.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Port
+    )
+    try {
+        $udp = [System.Net.Sockets.UdpClient]::new([System.Net.Sockets.AddressFamily]::InterNetworkV6)
+        try {
+            $udp.Client.DualMode = $true
+        }
+        catch {}
+        try {
+            $udp.Client.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::IPv6Any, $Port))
+            return $true
+        }
+        catch [System.Net.Sockets.SocketException] {
+            if ($_.Exception.SocketErrorCode -eq [System.Net.Sockets.SocketError]::AddressAlreadyInUse) { return $false }
+            # IPv6 not usable on this host: fall through to the
+            # IPv4-only bind below instead of failing open.
+            if ($_.Exception.SocketErrorCode -ne [System.Net.Sockets.SocketError]::AddressFamilyNotSupported) { return $true }
+        }
+        finally {
+            try { $udp.Dispose() } catch {}
+        }
+    }
+    catch { return $true }
+    try {
+        $udp4 = [System.Net.Sockets.UdpClient]::new([System.Net.Sockets.AddressFamily]::InterNetwork)
+        try {
+            $udp4.Client.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, $Port))
+            return $true
+        }
+        catch [System.Net.Sockets.SocketException] {
+            if ($_.Exception.SocketErrorCode -eq [System.Net.Sockets.SocketError]::AddressAlreadyInUse) { return $false }
+            return $true
+        }
+        finally {
+            try { $udp4.Dispose() } catch {}
+        }
+    }
+    catch { return $true }
+}
+
 function Save-CleanKdConsoleOutput {
     # Round 27: drains the ReadToEndAsync tasks a background cdb
     # session leaves on its Process object (KdOutTask/KdErrTask note
@@ -3576,7 +3634,16 @@ function Start-CleanKdSession {
 
         [string] $ConsoleErrPath,
 
-        [int] $StartupWaitSec = 5
+        [int] $StartupWaitSec = 5,
+
+        # Round 43: kdnet port-conflict retries. UDP 50002 sits
+        # inside Windows' default dynamic range 49152-65535, so an
+        # outbound socket can transiently claim it and kd.exe dies
+        # at once (r42). Pre-flight + retry, then an explicit throw
+        # instead of the old silent `continuing without live KD`.
+        [int] $PortStartAttempts = 3,
+
+        [int] $PortRetryWaitSec = 10
     )
 
     $debugger = $DebuggerPath
@@ -3595,46 +3662,96 @@ function Start-CleanKdSession {
     Write-CleanKdInitScript -InitScriptPath $InitScriptPath
     $argv = Get-CleanKdArgList -KdPort $KdPort -WorkDir $WorkDir -KdLogPath $KdLogPath -InitScriptPath $InitScriptPath -Variant $Variant -Transport $Transport -KdNetKey $KdNetKey -BreakOnConnect:($Transport -eq 'kdnet')
     Write-Host ('live KD session argv: {0} {1}' -f $debugger, ($argv -join ' '))
-    # Round 19: stdin is redirected by New-CleanKdProcessStartInfo
-    # so the break-in can send `.break` after the connect appears.
-    $psi = New-CleanKdProcessStartInfo -DebuggerPath $debugger -ArgumentList $argv
-    $proc = [System.Diagnostics.Process]::new()
-    $proc.StartInfo = $psi
-    try {
-        $null = $proc.Start()
-    }
-    catch {
-        Write-Host "live KD session failed to start $debugger ($($_.Exception.Message))"
-        return $null
-    }
-    $outTask = $proc.StandardOutput.ReadToEndAsync()
-    $errTask = $proc.StandardError.ReadToEndAsync()
-    $proc | Add-Member -NotePropertyName 'KdOutTask' -NotePropertyValue $outTask -Force
-    $proc | Add-Member -NotePropertyName 'KdErrTask' -NotePropertyValue $errTask -Force
-    # Round 29: remember which debugger binary this session runs, so
-    # the bugcheck report names it -- the round 28 report still said
-    # "round 26, cdb.exe" while the session actually ran kd.exe.
-    $proc | Add-Member -NotePropertyName 'KdDebuggerName' -NotePropertyValue ([System.IO.Path]::GetFileName($debugger)) -Force
-    # Give the debugger a moment to connect or fail fast on bad
-    # arguments; a process that already exited here never attached
-    # to anything.
-    Start-Sleep -Seconds $StartupWaitSec
-    if ($proc.HasExited) {
-        Save-CleanKdConsoleOutput -Process $proc -OutFile $ConsoleOutPath -ErrFile $ConsoleErrPath
-        $consoleHint = ''
-        if ($ConsoleOutPath -or $ConsoleErrPath) {
-            $consoleHint = ('; console output in {0} / {1}' -f $ConsoleOutPath, $ConsoleErrPath)
+    # Round 43: retry loop for a kdnet port conflict. The
+    # pre-flight check and the kd.exe start both run inside it, so
+    # a transiently held UDP port retries instead of voiding the
+    # round (r42: kd.exe died at once on `Port 50002 in use by OS`
+    # and the old code silently ran both QEMU passes with no live
+    # KD). Every path inside returns or throws; the loop never
+    # falls through.
+    $attempts = [Math]::Max(1, $PortStartAttempts)
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        if ($Transport -eq 'kdnet') {
+            # Round 43 pre-flight: do not start kd.exe into a
+            # port the OS already holds -- that start is certain
+            # to die at once (r42 proved it). Wait once, re-check,
+            # then retry on the next attempt or throw on the last.
+            if (-not (Test-CleanUdpPortFree -Port ([int]$KdPort))) {
+                Write-Host ('live KD session: UDP port {0} is busy, waiting {1}s before starting {2} (attempt {3} of {4})' -f $KdPort, $PortRetryWaitSec, [System.IO.Path]::GetFileName($debugger), $attempt, $attempts)
+                Start-Sleep -Seconds $PortRetryWaitSec
+                if (-not (Test-CleanUdpPortFree -Port ([int]$KdPort))) {
+                    if ($attempt -eq $attempts) {
+                        throw ('live KD session failed to start: UDP port {0} is in use by the OS (kd.exe would fail with ''Port {0} in use by OS'', HRESULT 0x80004005); the port is inside Windows'' default dynamic range 49152-65535, so an outbound socket can transiently claim it -- see micpe-kd.log' -f $KdPort)
+                    }
+                    continue
+                }
+            }
         }
-        Write-Host ('live KD session: {0} exited immediately (exit {1}){2}' -f [System.IO.Path]::GetFileName($debugger), $proc.ExitCode, $consoleHint)
-        return $null
+        # Round 19: stdin is redirected by New-CleanKdProcessStartInfo
+        # so the break-in can send `.break` after the connect appears.
+        $psi = New-CleanKdProcessStartInfo -DebuggerPath $debugger -ArgumentList $argv
+        $proc = [System.Diagnostics.Process]::new()
+        $proc.StartInfo = $psi
+        try {
+            $null = $proc.Start()
+        }
+        catch {
+            Write-Host "live KD session failed to start $debugger ($($_.Exception.Message))"
+            return $null
+        }
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc | Add-Member -NotePropertyName 'KdOutTask' -NotePropertyValue $outTask -Force
+        $proc | Add-Member -NotePropertyName 'KdErrTask' -NotePropertyValue $errTask -Force
+        # Round 29: remember which debugger binary this session runs, so
+        # the bugcheck report names it -- the round 28 report still said
+        # "round 26, cdb.exe" while the session actually ran kd.exe.
+        $proc | Add-Member -NotePropertyName 'KdDebuggerName' -NotePropertyValue ([System.IO.Path]::GetFileName($debugger)) -Force
+        # Give the debugger a moment to connect or fail fast on bad
+        # arguments; a process that already exited here never attached
+        # to anything.
+        Start-Sleep -Seconds $StartupWaitSec
+        if ($proc.HasExited) {
+            Save-CleanKdConsoleOutput -Process $proc -OutFile $ConsoleOutPath -ErrFile $ConsoleErrPath
+            $consoleHint = ''
+            if ($ConsoleOutPath -or $ConsoleErrPath) {
+                $consoleHint = ('; console output in {0} / {1}' -f $ConsoleOutPath, $ConsoleErrPath)
+            }
+            # Round 43: the r42 failure -- kd.exe died at once
+            # because the OS held the UDP port. The port message
+            # lands in the console output and in micpe-kd.log;
+            # either is evidence. A port conflict retries (and
+            # throws when the attempts run out); any other
+            # immediate exit keeps the round 31/34 behaviour (log
+            # it, return $null, do not throw).
+            $kdText = ''
+            foreach ($f in @($ConsoleOutPath, $ConsoleErrPath, $KdLogPath)) {
+                if ($f -and (Test-Path -LiteralPath $f)) {
+                    try { $kdText += [System.IO.File]::ReadAllText($f) + "`n" } catch {}
+                }
+            }
+            if ($kdText -match 'in use by OS') {
+                $exitCode = $proc.ExitCode
+                try { $proc.Dispose() } catch {}
+                if ($attempt -eq $attempts) {
+                    throw ('live KD session failed to start: UDP port {0} is in use by the OS ({1} exited immediately, exit {2}, ''Port {0} in use by OS'', HRESULT 0x80004005); the port is inside Windows'' default dynamic range 49152-65535, so an outbound socket can transiently claim it -- see micpe-kd.log' -f $KdPort, [System.IO.Path]::GetFileName($debugger), $exitCode)
+                }
+                Write-Host ('live KD session: UDP port {0} is in use by the OS ({1} exited immediately, exit {2}); retrying (attempt {3} of {4})' -f $KdPort, [System.IO.Path]::GetFileName($debugger), $exitCode, ($attempt + 1), $attempts)
+                Start-Sleep -Seconds $PortRetryWaitSec
+                continue
+            }
+            Write-Host ('live KD session: {0} exited immediately (exit {1}){2}' -f [System.IO.Path]::GetFileName($debugger), $proc.ExitCode, $consoleHint)
+            return $null
+        }
+        if ($Transport -eq 'kdnet') {
+            Write-Host ('live KD session started: {0} (pid {1}) listening for kdnet OFFER on UDP port {2}, log {3}' -f [System.IO.Path]::GetFileName($debugger), $proc.Id, $KdPort, $KdLogPath)
+        }
+        else {
+            Write-Host ('live KD session started: {0} (pid {1}) attached to 127.0.0.1:{2}, log {3}' -f [System.IO.Path]::GetFileName($debugger), $proc.Id, $KdPort, $KdLogPath)
+        }
+        return $proc
     }
-    if ($Transport -eq 'kdnet') {
-        Write-Host ('live KD session started: {0} (pid {1}) listening for kdnet OFFER on UDP port {2}, log {3}' -f [System.IO.Path]::GetFileName($debugger), $proc.Id, $KdPort, $KdLogPath)
-    }
-    else {
-        Write-Host ('live KD session started: {0} (pid {1}) attached to 127.0.0.1:{2}, log {3}' -f [System.IO.Path]::GetFileName($debugger), $proc.Id, $KdPort, $KdLogPath)
-    }
-    return $proc
+    return $null
 }
 
 function Invoke-CleanKdProbeAttempt {
@@ -4905,17 +5022,26 @@ function Get-CleanBlackScreenGateError {
     # "only the firmware screen rendered, then black" mislabels
     # it. A non-black shot only at index 0-1 is the firmware screen
     # itself (round 20: shot-02 was still TianoCore); only that
-    # case keeps the firmware wording.
+    # case kept the firmware wording.
+    # Round 43: that wording is now wrong too. The spinner moved
+    # earlier -- r41 KD shot-02 carries a white dot, r42 control
+    # shot-02 carries the spinner arc -- and the 40x40
+    # BlackFraction sampler cannot tell a spinner dot from the
+    # firmware screen (a dot is 0-2 sample points), so the
+    # firmware branch mislabels in practice. Both branches now
+    # take the spinner wording; the verdict (fail) is unchanged,
+    # only the description is corrected. A future pixel-diff
+    # between shot-01 and shot-02 could split them again.
     $spinnerRendered = $false
     for ($i = 2; $i -lt $Classifications.Count; $i++) {
         $bf = $Classifications[$i].PSObject.Properties['BlackFraction']
         if (($null -ne $bf) -and ($bf.Value -lt 1)) { $spinnerRendered = $true; break }
     }
     if ($spinnerRendered) {
-        return 'QEMU screen check failed: firmware screen, then a brief spinner, then black (boot progressed past firmware into Windows boot, then no display output); the system never reached LogonUI'
+        return 'QEMU screen check failed: firmware screen, then a brief spinner, then black (TianoCore firmware; boot progressed past firmware into Windows boot, then no display output); the system never reached LogonUI'
     }
     if ($firmwareRendered) {
-        return 'QEMU screen check failed: only the firmware (TianoCore) screen rendered, then black (boot stalled after firmware / no display output); the system never reached LogonUI'
+        return 'QEMU screen check failed: firmware screen, then a brief spinner, then black (TianoCore firmware; boot progressed past firmware into Windows boot, then no display output); the system never reached LogonUI'
     }
     return 'QEMU screen check failed: every screenshot is a black screen (boot stalled at firmware / no display output); the system never reached LogonUI'
 }
@@ -5662,6 +5788,12 @@ try {
             }
         }
         catch {
+            # Round 43: a port conflict is a hard failure, not a
+            # diagnostic-only event -- re-throw so the KD pass fails
+            # with the real reason instead of running two QEMU
+            # passes with no live KD (r42). Every other start
+            # failure keeps the old diagnostic-only behaviour.
+            if ($_.Exception.Message -match 'UDP port \d+ is in use by the OS') { throw }
             Write-Host "!!! live KD session failed to start (diagnostic only): $($_.Exception.Message)"
             $script:kdProc = $null
         }

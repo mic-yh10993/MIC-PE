@@ -4316,6 +4316,10 @@ Shutdown occurred at (Sun Nov 29 00:32:19.596 2026 (UTC + 0:00))...unloading all
         # screen" mislabels the round (r18 lesson). A shot with any
         # non-black pixel rendered something (the firmware screen);
         # only all-100%-black is "every screenshot is a black screen".
+        # Round 43: the firmware branch now also says "brief
+        # spinner" (shot-02's dot cannot be told from the firmware
+        # screen), but it still names TianoCore, so this test's
+        # assertions stand.
         $firmware = @(
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.99 }
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
@@ -4673,8 +4677,11 @@ Kernel Debugger connection established.
         Get-CleanBlackScreenGateError -Classifications $spinner -KdCaptured $false | Should -Match 'firmware screen, then a brief spinner, then black'
         Get-CleanBlackScreenGateError -Classifications $spinner -KdCaptured $false | Should -Not -Match 'only the firmware'
 
-        # Only shot-01/02 non-black (the firmware screen itself):
-        # keeps the round 20 firmware wording.
+        # Only shot-01/02 non-black (round 43: the spinner now
+        # appears in shot-02, and the 40x40 BlackFraction sampler
+        # cannot tell a spinner dot from the firmware screen, so
+        # this branch takes the spinner wording too -- the round
+        # 20 firmware wording mislabelled r41 KD and r42 control).
         $firmwareOnly = @(
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.85 },
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 0.85 },
@@ -4685,7 +4692,8 @@ Kernel Debugger connection established.
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 },
             [pscustomobject]@{ Classification = 'Boot'; BlackFraction = 1.0 }
         )
-        Get-CleanBlackScreenGateError -Classifications $firmwareOnly -KdCaptured $false | Should -Match 'only the firmware \(TianoCore\) screen rendered, then black'
+        Get-CleanBlackScreenGateError -Classifications $firmwareOnly -KdCaptured $false | Should -Match 'firmware screen, then a brief spinner, then black'
+        Get-CleanBlackScreenGateError -Classifications $firmwareOnly -KdCaptured $false | Should -Not -Match 'only the firmware'
 
         # All black: unchanged.
         $allBlack = @(
@@ -9016,5 +9024,127 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey return breakpoint' {
             $ret[0] | Should -Not -Match 'gu'
         }
         finally { Stop-R42MockKd -Proc $proc }
+    }
+}
+
+Describe 'Round 43 KD UDP port conflict pre-flight and fail-fast' {
+    BeforeAll {
+        $script:r43Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r43-$(Get-Random)"
+        $script:r43Work = Join-Path $script:r43Dir 'work'
+        New-Item -ItemType Directory -Path $script:r43Work -Force | Out-Null
+        $script:r43Iso = Join-Path $script:r43Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r43Iso -Force | Out-Null
+        $script:r43Code = Join-Path $script:r43Dir 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r43Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r43Iso -OvmfPath $script:r43Code -WorkDir $script:r43Work
+        $script:r43Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r43Procs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+    }
+    AfterAll {
+        foreach ($p in $script:r43Procs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+        }
+        Remove-Item -LiteralPath $script:r43Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'Test-CleanUdpPortFree reports a free port, a held port, and a released port (round 43)' {
+        # Real bind test, not a weak check: hold a port with a
+        # UdpClient and the helper must say busy; release it and
+        # the helper must say free. This is the exact probe the
+        # kdnet pre-flight runs before kd.exe starts.
+        $holder = [System.Net.Sockets.UdpClient]::new([System.Net.Sockets.AddressFamily]::InterNetworkV6)
+        $holder.Client.DualMode = $true
+        $holder.Client.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::IPv6Any, 0))
+        $port = $holder.Client.LocalEndPoint.Port
+        try {
+            Test-CleanUdpPortFree -Port $port | Should -BeFalse
+        }
+        finally { $holder.Dispose() }
+        Test-CleanUdpPortFree -Port $port | Should -BeTrue
+    }
+
+    It 'Test-CleanUdpPortFree detects an IPv4 holder on the same port (round 43)' {
+        # kd.exe binds IPv6 first, then IPv4 -- a dual-mode probe
+        # that missed an IPv4 holder would be useless. Verified by
+        # hand on this host: an IPv4 UdpClient holding the port
+        # blocks a dual-mode IPv6 bind with AddressAlreadyInUse.
+        $holder = [System.Net.Sockets.UdpClient]::new([System.Net.Sockets.AddressFamily]::InterNetwork)
+        $holder.Client.Bind([System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0))
+        $port = $holder.Client.LocalEndPoint.Port
+        try {
+            Test-CleanUdpPortFree -Port $port | Should -BeFalse
+        }
+        finally { $holder.Dispose() }
+        Test-CleanUdpPortFree -Port $port | Should -BeTrue
+    }
+
+    It 'Start-CleanKdSession throws when kd.exe dies on a busy UDP port (round 43)' {
+        if ($IsWindows) {
+            Set-ItResult -Skipped -Because 'the fake kd.exe is a shell script with a shebang; it only executes directly on Linux. The port-conflict path runs for real on the CI Windows runner with the real kd.exe'
+        }
+        # Fake kd.exe that dies exactly like r42: prints the port
+        # message and exits 1. One attempt only, so the throw is
+        # immediate.
+        $fake = Join-Path $script:r43Work 'fake-kd-port.sh'
+        [System.IO.File]::WriteAllText($fake, "#!/bin/sh`necho 'Port 50002 in use by OS. Restart this computer or reconfigure KDNET to use a different port and try again.'`necho 'Kernel debugger failed initialization, HRESULT 0x80004005'`nexit 1`n")
+        chmod +x $fake
+        $kdLog = Join-Path $script:r43Work 'micpe-kd-port.log'
+        $init = Join-Path $script:r43Work 'kd-init-port.txt'
+        $out = Join-Path $script:r43Work 'kd-console-port.out'
+        $err = Join-Path $script:r43Work 'kd-console-port.err'
+        { Start-CleanKdSession -KdPort 50002 -WorkDir $script:r43Work -KdLogPath $kdLog -InitScriptPath $init -DebuggerPath $fake -Variant 'baseline' -Transport 'kdnet' -KdNetKey '1.2.3.4' -ConsoleOutPath $out -ConsoleErrPath $err -StartupWaitSec 1 -PortStartAttempts 1 -PortRetryWaitSec 0 } | Should -Throw -ExpectedMessage '*UDP port 50002 is in use by the OS*'
+    }
+
+    It 'Start-CleanKdSession retries after a port conflict and succeeds on the second start (round 43)' {
+        if ($IsWindows) {
+            Set-ItResult -Skipped -Because 'the fake kd.exe is a shell script with a shebang; it only executes directly on Linux. The retry path runs for real on the CI Windows runner with the real kd.exe'
+        }
+        # First run dies on the port message; second run stays
+        # alive (marker file). Three attempts, no wait, so the
+        # second start is reached immediately.
+        $marker = Join-Path $script:r43Work 'fake-kd-retry.marker'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+        $fake = Join-Path $script:r43Work 'fake-kd-retry.sh'
+        [System.IO.File]::WriteAllText($fake, "#!/bin/sh`nif [ -f '$marker' ]; then sleep 60; else touch '$marker'; echo 'Port 50002 in use by OS.'; exit 1; fi`n")
+        chmod +x $fake
+        $kdLog = Join-Path $script:r43Work 'micpe-kd-retry.log'
+        $init = Join-Path $script:r43Work 'kd-init-retry.txt'
+        $out = Join-Path $script:r43Work 'kd-console-retry.out'
+        $err = Join-Path $script:r43Work 'kd-console-retry.err'
+        $proc = Start-CleanKdSession -KdPort 50002 -WorkDir $script:r43Work -KdLogPath $kdLog -InitScriptPath $init -DebuggerPath $fake -Variant 'baseline' -Transport 'kdnet' -KdNetKey '1.2.3.4' -ConsoleOutPath $out -ConsoleErrPath $err -StartupWaitSec 1 -PortStartAttempts 3 -PortRetryWaitSec 0
+        try {
+            $proc | Should -Not -BeNullOrEmpty
+            $proc.HasExited | Should -BeFalse
+        }
+        finally { if ($null -ne $proc) { $script:r43Procs.Add($proc) } }
+    }
+
+    It 'Start-CleanKdSession still returns null on a non-port immediate exit (round 43)' {
+        if ($IsWindows) {
+            Set-ItResult -Skipped -Because 'the fake kd.exe is a shell script with a shebang; it only executes directly on Linux. The non-port path runs for real on the CI Windows runner with the real kd.exe'
+        }
+        # Pin the round 31/34 behaviour: only a port conflict
+        # throws. Any other immediate exit keeps returning $null.
+        $fake = Join-Path $script:r43Work 'fake-kd-other.sh'
+        [System.IO.File]::WriteAllText($fake, "#!/bin/sh`necho 'some other debugger failure'`nexit 1`n")
+        chmod +x $fake
+        $kdLog = Join-Path $script:r43Work 'micpe-kd-other.log'
+        $init = Join-Path $script:r43Work 'kd-init-other.txt'
+        $out = Join-Path $script:r43Work 'kd-console-other.out'
+        $err = Join-Path $script:r43Work 'kd-console-other.err'
+        $proc = Start-CleanKdSession -KdPort 50002 -WorkDir $script:r43Work -KdLogPath $kdLog -InitScriptPath $init -DebuggerPath $fake -Variant 'baseline' -Transport 'kdnet' -KdNetKey '1.2.3.4' -ConsoleOutPath $out -ConsoleErrPath $err -StartupWaitSec 1 -PortStartAttempts 3 -PortRetryWaitSec 0
+        $proc | Should -BeNullOrEmpty
+    }
+
+    It 'the KD attach catch re-throws a port-conflict start failure (round 43)' {
+        # Source-text wiring: the attach block wraps the session
+        # start in try/catch and swallows ordinary failures as
+        # diagnostic-only. A port conflict must escape (throw) so
+        # the KD pass fails with the real reason instead of running
+        # two QEMU rounds with no live KD. (The escaped pattern goes
+        # in a variable first: passing [regex]::Escape(...) inline
+        # after Should -Match does not bind as expected.)
+        $expected = [regex]::Escape("if (`$_.Exception.Message -match 'UDP port \d+ is in use by the OS') { throw }")
+        $script:r43Verify | Should -Match $expected
     }
 }
