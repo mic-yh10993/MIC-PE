@@ -2181,40 +2181,18 @@ function Write-CleanKdInitScript {
         '? @rcx'
         '? @rdx'
         '.catch { ? poi(poi(@$thread+0xf0)+0x68) }'
-        # Round 38: the registry probes move BEFORE `.reload /user`
-        # and grow into a discriminating set (r38-diag/mechanism-note.md
-        # section 4). Round 37 proved the seed landed in the offline SYSTEM hive
-        # while the live probe still reads MiniNT as absent -- so the
-        # next kd.log must say whether the live registry differs from
-        # the image hive or the probe itself is unreliable. Round 39
-        # proved the trailing space was the root cause (same key, same
-        # hit: space form 4/4 fail, no-space form 4/4 found), so round
-        # 40 DELETES the MININT baseline (the space form) and keeps the
-        # six no-space probes: MININT-NS asks the same key with the space
-        # before `}` removed; MININT-CCSNS asks CurrentControlSet, the path
-        # IsWinPEHost actually checks; MININT-POSNS is the
-        # positive control (CrashControl, a key known to exist);
-        # MININT-SELECTNS reads the live Select values;
-        # MININT-FINDKCB tries the hash-table-only lookup;
-        # MININT-HIVELIST proves whether the extension can reach
-        # the registry at all. All six are `.catch`-guarded
-        # (round 29: a failed read must not swallow the trailing
-        # `g`), and all six run before `.reload /user` so their
-        # output is already in the log even if the kdnet
-        # transport is lost later in the command (round 37: the
-        # fourth MININT read was lost).
-        '.echo *** MININT-NS ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}'
-        '.echo *** MININT-CCSNS ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}'
-        '.echo *** MININT-POSNS ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}'
-        '.echo *** MININT-SELECTNS ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}'
-        '.echo *** MININT-FINDKCB ***'
-        '.catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}'
-        '.echo *** MININT-HIVELIST ***'
-        '.catch { !reg hivelist }'
+        # Round 44: `.reload /user` + the LSAERR block move BEFORE
+        # the probes (r44-diag/mechanism-note.md §2). LSAERR is
+        # readable in lsass context (r32, r36-r39); r43 lost it
+        # only because the transport died during the MININT-CCSNS
+        # probe, before the LSAERR block ever ran. The transport
+        # died four times mid-command-string, always inside one
+        # slow read -- so the decision-critical reads go first
+        # (same survival logic round 38 used for the probes).
+        # `.reload /user` must stay before LSAERR: the
+        # `lsasrv+0x177c40/48` addresses need lsasrv's symbols
+        # loaded (r34: without it, 14 `Couldn't resolve error`
+        # lines in smss context).
         '.reload /user'
         '.echo *** LSAERR ***'
         '.catch { ? dwo(lsasrv+0x177c48) }'
@@ -2230,8 +2208,25 @@ function Write-CleanKdInitScript {
     $ntTerminateFragments += '.echo *** LSAERR LAST ***'
     $ntTerminateFragments += '.catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }'
     $ntTerminateFragments += '.catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }'
-    # Round 38: the registry probes moved into the fragment array
-    # above (before `.reload /user`); see the comment there.
+    # Round 44: the registry probes move AFTER the LSAERR block
+    # (supporting evidence, already proven 3/3 in r43) and shrink
+    # from six to four. MININT-CCSNS is deleted: three rounds of
+    # "Could not find key", ruled not-trustworthy in r39
+    # (`!reg querykey` does not follow the CurrentControlSet
+    # symlink) -- and it is the probe that killed r43's third
+    # hit (transport lost mid-traversal). MININT-FINDKCB is
+    # deleted: three rounds of "Sorry" only, zero output. The
+    # four that stay: MININT-NS (live MiniNT proof),
+    # MININT-POSNS (positive control), MININT-SELECTNS (live
+    # Select), MININT-HIVELIST (registry reachability).
+    $ntTerminateFragments += '.echo *** MININT-NS ***'
+    $ntTerminateFragments += '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}'
+    $ntTerminateFragments += '.echo *** MININT-POSNS ***'
+    $ntTerminateFragments += '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}'
+    $ntTerminateFragments += '.echo *** MININT-SELECTNS ***'
+    $ntTerminateFragments += '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}'
+    $ntTerminateFragments += '.echo *** MININT-HIVELIST ***'
+    $ntTerminateFragments += '.catch { !reg hivelist }'
     $ntTerminateFragments += 'g'
     $ntTerminateCommand = 'bu nt!NtTerminateProcess "' + ($ntTerminateFragments -join '; ') + '"'
     $initLines = @(
@@ -2241,30 +2236,38 @@ function Write-CleanKdInitScript {
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $ntTerminateCommand
-        # Round 42: observe whether the WinPE branch reaches the hive
-        # load (r40-diag/mechanism-note.md §2/§7) and what it returns
-        # -- WITHOUT `gu` (r42-diag/mechanism-note.md §1). r41 proved
-        # `.catch { gu }` inside an event handler makes kd skip the
-        # rest of the command list ("Some commands were skipped
-        # because previous commands caused target execution inside
-        # an event handler."), so the RET echo and `? @rax` never
-        # printed. The return value is now read by a second static
-        # breakpoint at the return address into the KernelBase
-        # helper (0xb704d, verified by disassembly of r162's
-        # KernelBase.dll: the call at 0xb7046 is `48 ff 15 ...`,
-        # 7 bytes, so the return address is 0xb7046+7; the next real
-        # instruction is `mov %eax,%ebx`, so @rax still holds the
-        # NTSTATUS there). The register map is also corrected:
-        # NtLoadKey takes only two POBJECT_ATTRIBUTES (TargetKey in
-        # rcx, SourceFile in rdx); r40's `du poi(@r8+8)` read a
-        # nonexistent third parameter and failed with Memory access
-        # error in r41. Entry reads the file name (rdx, should read
+        # Round 44: the NtLoadKey entry breakpoint records the file
+        # name and the key name, and now also prints `!thread` so
+        # the calling process is visible (r43: two hits, different
+        # addresses, caller never printed). The register map is
+        # corrected (r42, live-confirmed in r43): NtLoadKey takes
+        # only two POBJECT_ATTRIBUTES (TargetKey in rcx, SourceFile
+        # in rdx); r40's `du poi(@r8+8)` read a nonexistent third
+        # parameter and failed with Memory access error in r41.
+        # Entry reads the file name (rdx, should read
         # `\??\X:\MICPE\system32\config\software`) and the key name
-        # (rcx, should read TargetSoftware). `gu` is gone; both
-        # commands are `.catch`-guarded (round 29: a failed command
-        # must never swallow the trailing `g`). No `.if`.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
-        'bu KernelBase+0xb704d ".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g"'
+        # (rcx, should read TargetSoftware). Both commands are
+        # `.catch`-guarded (round 29: a failed command must never
+        # swallow the trailing `g`). No `.if`.
+        # Round 44 DELETES the `bu KernelBase+0xb704d` return
+        # breakpoint (r44-diag/mechanism-note.md §1). r43 proved
+        # it never resolves in a kernel kdnet session: `bl` showed
+        # it `u`, and the log carried 189 `Unable to resolve
+        # unqualified symbol` lines. KernelBase.dll is user-mode,
+        # not in the kernel debugger's module table, and user-mode
+        # module load events never reach the debugger (r22-r30) --
+        # so a module-relative `bu` has no event that can ever
+        # resolve it. The offset itself was right (0xb704d,
+        # verified by disassembly of r162's KernelBase.dll: the
+        # call at 0xb7046 is `48 ff 15 ...`, 7 bytes, return
+        # address 0xb7046+7; the next real instruction is
+        # `mov %eax,%ebx`, so @rax still holds the NTSTATUS
+        # there); the parse timing was the failure, not the
+        # offset. The return value is read by the LSAERR block
+        # instead (r44 §2/§4): the verdict table no longer takes
+        # RET as input. Do not re-add a module-relative `bu` on a
+        # user-mode DLL as the sole RET source.
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -3685,6 +3688,17 @@ function Start-CleanKdSession {
                     }
                     continue
                 }
+            }
+            else {
+                # Round 44: the free path logs too. Round 43 only
+                # logged the busy branch, so a free pre-flight left
+                # no log line and the round could only prove the
+                # check ran indirectly ("kd.exe started at the
+                # first try"). One line per attempt, no behavior
+                # change: the check still fails open (a check error
+                # returns "free" and kd.exe's start is the real
+                # proof the port was free).
+                Write-Host ('live KD session: UDP port {0} is free (pre-flight check passed, attempt {1} of {2})' -f $KdPort, $attempt, $attempts)
             }
         }
         # Round 19: stdin is redirected by New-CleanKdProcessStartInfo
