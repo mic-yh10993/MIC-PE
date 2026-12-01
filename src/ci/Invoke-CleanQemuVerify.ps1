@@ -2241,18 +2241,30 @@ function Write-CleanKdInitScript {
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $ntTerminateCommand
-        # Round 40: observe whether the WinPE branch reaches the hive
-        # load (r40-diag/mechanism-note.md §2/§7). RegLoadKeyW reaches
-        # the kernel through ntdll!NtLoadKey (lsasrv!RegLoadKeyWinPE ->
-        # RegLoadKeyW -> KernelBase!RegLoadKeyW -> helper 0xb6f14 ->
-        # NtLoadKey, verified by IAT-slot mapping; NtLoadKeyEx is never
-        # called on that path, so one breakpoint is enough). Entry reads
-        # the file name (r8 = PUNICODE_STRING FileName) and the key name
-        # (rdx = POBJECT_ATTRIBUTES, ObjectName at +0x10 -- should read
-        # TargetSoftware); `gu` steps out so `? @rax` reads the
-        # NTSTATUS. `gu` is `.catch`-guarded (round 29: a failed command
+        # Round 42: observe whether the WinPE branch reaches the hive
+        # load (r40-diag/mechanism-note.md §2/§7) and what it returns
+        # -- WITHOUT `gu` (r42-diag/mechanism-note.md §1). r41 proved
+        # `.catch { gu }` inside an event handler makes kd skip the
+        # rest of the command list ("Some commands were skipped
+        # because previous commands caused target execution inside
+        # an event handler."), so the RET echo and `? @rax` never
+        # printed. The return value is now read by a second static
+        # breakpoint at the return address into the KernelBase
+        # helper (0xb704d, verified by disassembly of r162's
+        # KernelBase.dll: the call at 0xb7046 is `48 ff 15 ...`,
+        # 7 bytes, so the return address is 0xb7046+7; the next real
+        # instruction is `mov %eax,%ebx`, so @rax still holds the
+        # NTSTATUS there). The register map is also corrected:
+        # NtLoadKey takes only two POBJECT_ATTRIBUTES (TargetKey in
+        # rcx, SourceFile in rdx); r40's `du poi(@r8+8)` read a
+        # nonexistent third parameter and failed with Memory access
+        # error in r41. Entry reads the file name (rdx, should read
+        # `\??\X:\MICPE\system32\config\software`) and the key name
+        # (rcx, should read TargetSoftware). `gu` is gone; both
+        # commands are `.catch`-guarded (round 29: a failed command
         # must never swallow the trailing `g`). No `.if`.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; .catch { du poi(@r8+8) }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { gu }; .echo *** NTLOADKEY RET ***; .catch { ? @rax }; g"'
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
+        'bu KernelBase+0xb704d ".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
