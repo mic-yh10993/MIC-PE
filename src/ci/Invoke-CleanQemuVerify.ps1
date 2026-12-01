@@ -4937,6 +4937,76 @@ function Wait-CleanKdShutdown {
     }
 }
 
+function Wait-CleanKdLsassExit {
+    # Round 45: after the screenshot loop, give the guest a grace
+    # period to reach the lsass exit when the KD log does not have
+    # one yet. Round 44's log ended after the 2nd smss exit: the
+    # screen gate fired ~178 s after the breakpoints were set, the
+    # guest was still frozen inside the 2nd smss PROCESS EXIT
+    # command, and QEMU was quit before lsass ever died -- so the
+    # round 44 (b) plan (decide A/B/C from LSAERR) never got its
+    # input. The round 32 grace wait only fires AFTER lsass exited
+    # (its trigger is "lsass exited, no shutdown hit yet"); this
+    # one fires BEFORE it -- the complementary trigger. It polls
+    # the kd.log file for the lsass exit (Test-CleanKdLsassExited:
+    # a `*** PROCESS EXIT ***` block naming lsass.exe) or a
+    # shutdown marker (either proves the shutdown path was
+    # captured, and the shutdown branch below handles it) and
+    # returns $true as soon as one lands, $false on timeout. It
+    # only waits when the caller already decided the round is
+    # heading for the black-screen gate (the caller gates on
+    # $blackScreenError); a missing log (control pass) or an
+    # exited QEMU returns at once, so the common case costs 0
+    # seconds and the worst case costs TimeoutSec (120). The
+    # marker match is anchored to the exact `.echo` output line --
+    # the `kd> bu ...` command echo in the log carries the same
+    # text inside its quotes and must not count. Pure poller on
+    # the log file; never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $KdLogPath,
+
+        [int] $TimeoutSec = 120,
+
+        [int] $PollIntervalSec = 5,
+
+        [System.Diagnostics.Process] $QemuProcess
+    )
+    if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
+    $deadline = (Get-Date) + [TimeSpan]::FromSeconds($TimeoutSec)
+    $waitLogged = $false
+    while ($true) {
+        if (Test-CleanKdLsassExited -KdLogPath $KdLogPath) { return $true }
+        $hit = $false
+        try {
+            foreach ($line in (Get-Content -LiteralPath $KdLogPath -ErrorAction Stop)) {
+                if ($line -match '^\s*\*\*\* (NTSHUTDOWNSYSTEM|HALPPOWERWRITERESETCOMMAND) HIT \*\*\*\s*$') { $hit = $true; break }
+            }
+        }
+        catch {
+            return $false
+        }
+        if ($hit) { return $true }
+        if ($null -ne $QemuProcess -and $QemuProcess.HasExited) { return $false }
+        if ((Get-Date) -ge $deadline) { return $false }
+        # Round 33: one explicit line when the wait is actually
+        # triggered (no lsass exit yet), so the check record can
+        # confirm the wait ran instead of inferring it from a
+        # silent gap in the job log. The line prints once, on the
+        # first poll, and states the trigger plus the wait budget;
+        # the waited duration is measurable from the job-log
+        # timestamps around it, and the outcome (lsass exit landed
+        # / timed out) is in the kd.log marker and the verdict
+        # that follow.
+        if (-not $waitLogged) {
+            Write-Host ("KD evidence grace wait: no lsass exit in micpe-kd.log yet -- waiting up to {0}s for the lsass exit, poll every {1}s" -f $TimeoutSec, $PollIntervalSec)
+            $waitLogged = $true
+        }
+        Start-Sleep -Seconds $PollIntervalSec
+    }
+}
+
 function Test-CleanKdBugcheckCaptured {
     # Round 36: true when the live KD log proves the debugger
     # captured a bugcheck -- 'Connected to Windows' AND the
@@ -5955,6 +6025,26 @@ try {
     $null = Wait-CleanKdShutdown -KdLogPath $kdLog -TimeoutSec 90 -PollIntervalSec 5
     $kdCaptured = Test-CleanKdBugcheckCaptured -KdLogPath $kdLog -KdTransport $KdTransport
     $blackScreenError = Get-CleanBlackScreenGateError -Classifications $classifications -KdCaptured $kdCaptured
+    # Round 45: KD evidence grace wait. Round 44's log ended after
+    # the 2nd smss exit: the screen gate fired ~178 s after the
+    # breakpoints were set, the guest was still frozen inside the
+    # 2nd smss PROCESS EXIT command, and QEMU was quit before lsass
+    # ever died -- so the round 44 (b) plan (decide A/B/C from
+    # LSAERR) never got its input. The round 32 grace wait above
+    # only fires AFTER lsass exited; this one fires BEFORE it --
+    # the complementary trigger. It is gated on $blackScreenError
+    # so a guest that reached LogonUI costs 0 seconds (lsass is
+    # alive there, so the wait would otherwise burn the full
+    # timeout on a passing round); a missing log (control pass)
+    # also returns at once. $kdCaptured and $blackScreenError are
+    # recomputed after the wait: a bugcheck landing during the
+    # wait must flip the round 36 waiver, or the verdict would
+    # mislabel a bugcheck round as a black-screen stall.
+    if ($blackScreenError) {
+        $null = Wait-CleanKdLsassExit -KdLogPath $kdLog -TimeoutSec 120 -PollIntervalSec 5 -QemuProcess $qemu
+        $kdCaptured = Test-CleanKdBugcheckCaptured -KdLogPath $kdLog -KdTransport $KdTransport
+        $blackScreenError = Get-CleanBlackScreenGateError -Classifications $classifications -KdCaptured $kdCaptured
+    }
     # Round 18 (seed rerun 18): the guest may power itself off
     # without bugchecking (r17: both passes stopped at
     # HalpPowerWriteResetCommand+0xf3, no KeBugCheckEx, no dump).

@@ -9343,3 +9343,109 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         $script:r44Verify | Should -Match 'is free \(pre-flight check passed'
     }
 }
+
+Describe 'Round 45 seed (rerun 44) KD evidence grace wait' {
+    BeforeAll {
+        # Same dot-source pattern as the round 44 block.
+        $script:r45Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r45-$(Get-Random)"
+        $script:r45Share = Join-Path $script:r45Dir 'share'
+        New-Item -ItemType Directory -Path $script:r45Share -Force | Out-Null
+        $script:r45Iso = Join-Path $script:r45Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r45Iso -Force | Out-Null
+        $script:r45Work = Join-Path $script:r45Dir 'work'
+        New-Item -ItemType Directory -Path $script:r45Work -Force | Out-Null
+        $script:r45Code = Join-Path $script:r45Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r45Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r45Iso -OvmfPath $script:r45Code -WorkDir $script:r45Work
+    }
+
+    AfterAll {
+        Remove-Item -LiteralPath $script:r45Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'returns at once when the lsass exit already landed (round 45)' {
+        # The common case costs 0 seconds: lsass already exited, so
+        # there is nothing to wait for (same shape as the round 32
+        # shutdown grace wait returning at once on a landed hit).
+        $log = Join-Path $script:r45Work 'evidence-already.log'
+        @('Connected to Windows 10 22621 x64 target', '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
+        Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 | Should -BeTrue
+    }
+
+    It 'returns at once without waiting when the log is missing (round 45)' {
+        # Control pass: no kd.log at all. The wait must return
+        # immediately instead of burning the timeout on a file
+        # that will never appear.
+        Wait-CleanKdLsassExit -KdLogPath (Join-Path $script:r45Work 'does-not-exist.log') -TimeoutSec 5 -PollIntervalSec 1 | Should -BeFalse
+    }
+
+    It 'waits for the lsass exit to land mid-wait (round 45)' {
+        # Round 44's shape: two smss PROCESS EXIT blocks, no lsass
+        # yet. The lsass exit lands 2 s into the wait (background
+        # job appends it, same pattern as the round 32 mid-wait
+        # test); the wait must notice it and return true.
+        $log = Join-Path $script:r45Work 'evidence-midwait.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f8d1080', '    SessionId: 1  Cid: 0278    Peb: fe31486000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $job = Start-Job -ScriptBlock { param($p) Start-Sleep -Seconds 2; Add-Content -LiteralPath $p -Value @('*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') } -ArgumentList $log
+        try {
+            Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 10 -PollIntervalSec 1 | Should -BeTrue
+        }
+        finally {
+            $null = Wait-Job -Job $job -Timeout 10 -ErrorAction SilentlyContinue
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'times out without an lsass exit (round 45)' {
+        # Same two-smss shape, but no lsass exit ever lands: the
+        # wait must burn the timeout and return false, not hang.
+        $log = Join-Path $script:r45Work 'evidence-timeout.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f8d1080', '    SessionId: 1  Cid: 0278    Peb: fe31486000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 3 -PollIntervalSec 1 | Should -BeFalse
+    }
+
+    It 'prints an explicit line when it triggers (round 45)' {
+        # Round 32's check record could only infer the shutdown
+        # grace wait ran from 46 quiet seconds in the job log;
+        # round 33 fixed that with one explicit line. The new
+        # wait follows the same rule: one line on the first poll,
+        # stating the trigger and the wait budget, so the next
+        # round's checker can confirm it ran from the job log.
+        # Write-Host writes to the Information stream (6) in
+        # PowerShell 5+, so 6>&1 captures the line; the $false
+        # return value rides along and is ignored by the match.
+        $log = Join-Path $script:r45Work 'evidence-logline.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $out = Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 2 -PollIntervalSec 1 6>&1
+        ($out -join "`n") | Should -Match 'KD evidence grace wait: no lsass exit in micpe-kd.log yet'
+        ($out -join "`n") | Should -Match 'waiting up to 2s for the lsass exit, poll every 1s'
+    }
+
+    It 'returns at once when a shutdown hit already landed (round 45)' {
+        # A shutdown hit ends the wait too: the shutdown branch
+        # below the wait handles it, so waiting for an lsass exit
+        # on top of it would burn the timeout for nothing.
+        $log = Join-Path $script:r45Work 'evidence-shutdown.log'
+        @('Connected to Windows 10 22621 x64 target', '*** NTSHUTDOWNSYSTEM HIT ***') | Set-Content -LiteralPath $log
+        Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 | Should -BeTrue
+    }
+
+    It 'flow gates the wait on the black-screen error and re-reads after it (round 45)' {
+        # Round 45 (r45-diag/mechanism-note.md §2.2): the wait is
+        # only called when the round is already heading for the
+        # black-screen gate, so a guest that reached LogonUI costs
+        # 0 seconds; and $kdCaptured/$blackScreenError are
+        # recomputed after the wait, so a bugcheck landing during
+        # the wait flips the round 36 waiver instead of being
+        # mislabelled as a black-screen stall. Source-text wiring,
+        # same pattern as the round 44 pre-flight log-line test.
+        $verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $verify | Should -Match 'Wait-CleanKdLsassExit -KdLogPath \$kdLog -TimeoutSec 120 -PollIntervalSec 5 -QemuProcess \$qemu'
+        $verify | Should -Match 'KD evidence grace wait'
+    }
+}
