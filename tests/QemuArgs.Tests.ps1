@@ -8979,8 +8979,8 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (live one-shot 
         # Exactly two escaped inner quotes: the RET command is
         # one quoted string inside the outer `bu "..."`.
         ([regex]::Matches($init[6], '\\"').Count) | Should -Be 2
-        # `.catch` count: bp 1 + RET reads 2 + `du` reads 2 = 5.
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 5
+        # `.catch` count: bp 1 + RET reads 2 + path probes 3 + `du` reads 2 = 8 (round 47).
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 8
         ($init -join "`n") | Should -Match 'kernelbase'
         ($init -join "`n") | Should -Match 'NTLOADKEY RET'
         $init[7] | Should -Be 'bl'
@@ -9282,7 +9282,8 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         $init[6] | Should -Match '\.reload /user'
         $init[6] | Should -Match 'bp /1 kernelbase\+0xb704d'
         $init[6] | Should -Match '; g"$'
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 5
+        # Round 47: `.catch` count 5 -> 8 (three path probes).
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 8
         # The return breakpoint lives in the entry command now:
         # `kernelbase` appears, but never as a static `bu` line.
         ($init -join "`n") | Should -Match 'kernelbase'
@@ -9594,7 +9595,8 @@ Describe 'Round 46 seed (rerun 45) KD live one-shot return breakpoint for RegLoa
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
         $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
         ([regex]::Matches($line, '\\"').Count) | Should -Be 2
-        ([regex]::Matches($line, '\.catch').Count) | Should -Be 5
+        # Round 47: `.catch` count 5 -> 8 (three path probes).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
@@ -9661,6 +9663,224 @@ Owning Process            ffffa304a4cce080       Image:         smss.exe
 Evaluate expression: -1 = ffffffff`ffffffff
 Evaluate expression: 0 = 00000000`00000000
 Evaluate expression: 0 = 00000000`00000000
+*** NTLOADKEY RET ***
+Evaluate expression: 0 = 00000000`00000000
+Owning Process            ffffa304a4d90080       Image:         wininit.exe
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4d8c080  Cid 0320.0324  Teb: 000000972f90b000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 203 = 00000000`000000cb
+'@
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 2
+        $parsed.NtTerminateBlocks[0].Process | Should -Be 'smss.exe'
+        $parsed.NtTerminateBlocks[0].ExitCode32 | Should -Be 0
+        $parsed.NtTerminateBlocks[1].Process | Should -Be 'lsass.exe'
+        $parsed.NtTerminateBlocks[1].ExitCode32 | Should -Be 3221225473
+        $parsed.NtTerminateBlocks[1].LastErrorValue | Should -Be 203
+        $parsed.LastErrorValue | Should -Be 203
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.LsaErrorRecorded | Should -BeFalse
+    }
+}
+
+Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
+    BeforeAll {
+        # Same dot-source pattern as the round 44/46 blocks.
+        $script:r47Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r47-$(Get-Random)"
+        $script:r47Share = Join-Path $script:r47Dir 'share'
+        New-Item -ItemType Directory -Path $script:r47Share -Force | Out-Null
+        $script:r47Iso = Join-Path $script:r47Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r47Iso -Force | Out-Null
+        $script:r47Work = Join-Path $script:r47Dir 'work'
+        New-Item -ItemType Directory -Path $script:r47Work -Force | Out-Null
+        $script:r47Code = Join-Path $script:r47Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r47Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r47Iso -OvmfPath $script:r47Code -WorkDir $script:r47Work
+        $script:r47Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r47KdInit = Join-Path $script:r47Work 'kd-init.txt'
+        $script:r47MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r47Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R47MockKd {
+            # Same launcher as the round 44/46 blocks.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r47Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r47MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R47MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r47MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r47Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'entry line probes the runtime path segments before reload (round 47)' {
+        # Round 47 (r47-diag/mechanism-note.md §3): r46 fixed
+        # the verdict at C (RegLoadKeyW itself fails with
+        # 0xC000003A) but the file exists in the image, so the
+        # next question is which segment of
+        # `\??\X:\MICPE\system32\config\software` is missing at
+        # runtime. Three `.catch`-guarded fast reads run right
+        # after `!thread`, BEFORE `.reload /user` (the slowest
+        # step -- round 38/44 survival logic: the decisive
+        # reads print even if the transport dies in the reload):
+        # `!object \??\X:` (is the X: drive letter in the DOS
+        # namespace?), `!object \SystemRoot` (which device the
+        # live SOFTWARE hive actually loaded from -- compare
+        # with X:'s target), and `? poi(@rcx+0x08)` (the
+        # TargetKey OBJECT_ATTRIBUTES RootDirectory handle --
+        # non-zero closes candidate (c), zero reopens it).
+        # Backslashes are doubled in the raw init line (round
+        # 36: kd parses `bu "..."` with C-style escapes), so
+        # the file carries `\\??\\X:` and `\\SystemRoot`.
+        Write-CleanKdInitScript -InitScriptPath $script:r47KdInit
+        $init = Get-Content -LiteralPath $script:r47KdInit
+        $init.Count | Should -Be 11
+        $line = $init[6]
+        $line | Should -Match 'bu nt!NtLoadKey'
+        $line | Should -Match 'NTLOADKEY'
+        $line | Should -Match 'NTLOADKEY XDRIVE'
+        $line | Should -Match 'NTLOADKEY SYSROOT'
+        $line | Should -Match 'NTLOADKEY TGTROOT'
+        $line.Contains('!object \\??\\X:') | Should -BeTrue
+        $line.Contains('!object \\SystemRoot') | Should -BeTrue
+        $line | Should -Match 'poi\(@rcx\+0x08\)'
+        $line | Should -Match '\.reload /user'
+        $line | Should -Match 'bp /1 kernelbase\+0xb704d'
+        $line | Should -Match 'NTLOADKEY RET'
+        $line | Should -Match '\? @rax'
+        $line | Should -Not -Match 'gu'
+        $line | Should -Match '; g"$'
+        # Order: the three probes before the reload, the reload
+        # before the `bp`, the `bp` before the RET echo, the RET
+        # echo before the `du` reads.
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY SYSROOT')
+        $line.IndexOf('NTLOADKEY SYSROOT') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
+        $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
+        $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
+        # Exactly two escaped inner quotes (the RET command only);
+        # the probes add no quotes.
+        ([regex]::Matches($line, '\\"').Count) | Should -Be 2
+        # `.catch` count: bp 1 + RET reads 2 + path probes 3 +
+        # `du` reads 2 = 8.
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
+        ($init -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'mock stores the path probes with single backslashes (round 47)' {
+        # Round 47 (r47-diag/mechanism-note.md §3.1): the mock
+        # converter models kd's C-style unescape, so the stored
+        # entry line must carry the probes with SINGLE
+        # backslashes (`\??\X:`, `\SystemRoot`) -- the form the
+        # live debugger will execute. Doubled backslashes in the
+        # stored line would mean the unescape model (or the
+        # source doubling) is wrong.
+        $init = Join-Path $script:r47Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r47Work 'micpe-kd-r47ntloadkey.log'
+        $proc = Start-R47MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
+            $entry.Count | Should -Be 1
+            $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
+            $entry[0] | Should -Match 'NTLOADKEY SYSROOT'
+            $entry[0] | Should -Match 'NTLOADKEY TGTROOT'
+            $entry[0].Contains('!object \??\X:') | Should -BeTrue
+            $entry[0].Contains('!object \SystemRoot') | Should -BeTrue
+            $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
+            $entry[0].Contains('!object \\SystemRoot') | Should -BeFalse
+            $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Not -Match '\\"'
+            $entry[0] | Should -Not -Match 'gu'
+            $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
+            $ret.Count | Should -Be 0
+        }
+        finally { Stop-R47MockKd -Proc $proc }
+    }
+
+    It 'path-probe markers do not break NTTERMINATE parsing (round 47)' {
+        # Round 47 (r47-diag/mechanism-note.md §3.2): the new
+        # `*** NTLOADKEY XDRIVE/SYSROOT/TGTROOT ***` markers match
+        # no parser branch, and the NTTERMINATE block scan breaks
+        # at any `***` marker -- so a probe block (with its
+        # `!object` output lines and the TGTROOT `Evaluate
+        # expression:` line) sitting between two NTTERMINATE
+        # blocks must leave both blocks intact, and the TGTROOT
+        # Evaluate line must not leak into either block or into
+        # an LSAERR record. Same shape as the round 46 RET-marker
+        # test, with the new markers added.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 16:43:25.322 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0228.022c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTLOADKEY ***
+THREAD ffffa304a4d8c080  Cid 0278.027c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         wininit.exe
+*** NTLOADKEY XDRIVE ***
+Object: ffffa304a4d90080  Type: (fffff8002eaf952f) SymbolicLink
+    ObjectHeader: ffffa304a4d90050
+    HandleCount: 1  PointerCount: 1
+    Directory Object: ffffa304a4d90100  Name: X:
+*** NTLOADKEY SYSROOT ***
+Object: ffffa304a4d90080  Type: (fffff8002eaf952f) SymbolicLink
+    ObjectHeader: ffffa304a4d90050
+    HandleCount: 1  PointerCount: 1
+    Directory Object: ffffa304a4d90100  Name: SystemRoot
+*** NTLOADKEY TGTROOT ***
+Evaluate expression: 4 = 00000000`00000004
 *** NTLOADKEY RET ***
 Evaluate expression: 0 = 00000000`00000000
 Owning Process            ffffa304a4d90080       Image:         wininit.exe

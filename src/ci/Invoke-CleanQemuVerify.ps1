@@ -2260,6 +2260,29 @@ function Write-CleanKdInitScript {
         # 29: a failed command must never swallow the trailing
         # `g`). The inner command string is escaped `\"...\"`
         # (kd parses `bu "..."` with C-style escapes, round 36).
+        # Round 47: three path probes before the reload
+        # (r47-diag/mechanism-note.md §3). r46 fixed the
+        # verdict at C (RegLoadKeyW fails 0xC000003A) but the
+        # file exists in the image, so the next question is
+        # which segment of `\??\X:\MICPE\system32\config\software`
+        # is missing at runtime. `!object \??\X:` says whether
+        # the X: drive letter is in the DOS namespace;
+        # `!object \SystemRoot` says which device the live
+        # SOFTWARE hive loaded from (compare with X:'s target);
+        # `? poi(@rcx+0x08)` reads the TargetKey
+        # OBJECT_ATTRIBUTES RootDirectory handle (non-zero
+        # closes candidate (c), zero reopens it). All three are
+        # `.catch`-guarded and run before `.reload /user`
+        # (the slowest step -- the decisive reads print even
+        # if the transport dies in the reload). Backslashes are
+        # doubled in the source (round 36: kd unescapes `\\`
+        # to `\`), so the file carries `\\??\\X:` and
+        # `\\SystemRoot`. (b) and (c) are answered offline in
+        # the r47 note: the TargetOS read-back reads PE-SOFT
+        # (the staged SOFTWARE hive), not PE-SYS; and the
+        # KernelBase helper builds TargetKey with RootDirectory
+        # = the real HKLM handle (disassembly of r162's
+        # KernelBase.dll).
         # The register map is corrected (r42, live-confirmed in
         # r43): NtLoadKey takes only two POBJECT_ATTRIBUTES
         # (TargetKey in rcx, SourceFile in rdx); r40's `du
@@ -2286,7 +2309,7 @@ function Write-CleanKdInitScript {
         # relative `bu` on a user-mode DLL as the sole RET
         # source -- round 46 reads the return with a live `bp`
         # instead.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; .catch { !thread }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .echo *** NTLOADKEY SYSROOT ***; .catch { !object \\SystemRoot }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; .catch { !thread }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
