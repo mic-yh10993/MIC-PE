@@ -2181,6 +2181,29 @@ function Write-CleanKdInitScript {
         '? @rcx'
         '? @rdx'
         '.catch { ? poi(poi(@$thread+0xf0)+0x68) }'
+        # Round 38: the registry probes move BEFORE `.reload /user`
+        # and grow into a discriminating set (r38-diag/mechanism-note.md
+        # section 4). Round 37 proved the seed landed in the offline SYSTEM hive
+        # while the live probe still reads MiniNT as absent -- so the
+        # next kd.log must say whether the live registry differs from
+        # the image hive or the probe itself is unreliable: MININT is
+        # the baseline (ControlSet001, as in rounds 35-37); MININT-CCS asks
+        # CurrentControlSet, the path IsWinPEHost actually checks;
+        # MININT-POS is the positive control (CrashControl, a key
+        # known to exist); MININT-SELECT reads the live Select
+        # values. All four are `.catch`-guarded (round 29: a failed
+        # read must not swallow the trailing `g`), and all four run
+        # before `.reload /user` so their output is already in the
+        # log even if the kdnet transport is lost later in the
+        # command (round 37: the fourth MININT read was lost).
+        '.echo *** MININT ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }'
+        '.echo *** MININT-CCS ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT }'
+        '.echo *** MININT-POS ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl }'
+        '.echo *** MININT-SELECT ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select }'
         '.reload /user'
         '.echo *** LSAERR ***'
         '.catch { ? dwo(lsasrv+0x177c48) }'
@@ -2196,21 +2219,8 @@ function Write-CleanKdInitScript {
     $ntTerminateFragments += '.echo *** LSAERR LAST ***'
     $ntTerminateFragments += '.catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }'
     $ntTerminateFragments += '.catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }'
-    # Round 35: ask the target registry whether the kernel created
-    # MiniNT. The BCD sets winpe=Yes (element 26000022, verified
-    # against the r155 ISO), so MiniNT should exist and lsass should
-    # take the WinPE branch -- but that is inferred from the BCD,
-    # not observed live. This probe makes the next kd.log say which
-    # branch ran. TargetSoftware is NOT probed on purpose:
-    # FindAllCertificatesByOidValue unloads it before returning, so
-    # it is always absent by the time lsass exits and cannot
-    # distinguish a RegLoadKeyWinPE failure from success
-    # (r35-diag/mechanism-note.md section 6). The init script stays
-    # 10 lines: these are fragments inside the breakpoint command,
-    # not new script lines. .catch keeps a missing !reg extension
-    # (or a locked registry) from swallowing the trailing `g`.
-    $ntTerminateFragments += '.echo *** MININT ***'
-    $ntTerminateFragments += '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }'
+    # Round 38: the registry probes moved into the fragment array
+    # above (before `.reload /user`); see the comment there.
     $ntTerminateFragments += 'g'
     $ntTerminateCommand = 'bu nt!NtTerminateProcess "' + ($ntTerminateFragments -join '; ') + '"'
     $initLines = @(
@@ -4107,6 +4117,7 @@ function ConvertFrom-CleanKdLog {
                     $lastError = [long]([Convert]::ToUInt32($lowHex, 16))
                 }
                 $ntBlocks.Add([pscustomobject]@{
+                    Index = $i
                     Process = $owner
                     Handle = [long]$evals[0].Dec
                     ExitCode = [long]$evals[1].Dec
@@ -4329,6 +4340,46 @@ function ConvertFrom-CleanKdLog {
         $chosenNt = $eligibleNt[$eligibleNt.Count - 1]
         $result.LastErrorValue = $chosenNt.LastErrorValue
         $result.LastErrorSource = 'ntterminate'
+    }
+    # Round 38: the NTTERMINATE hit -- not the PROCESS EXIT
+    # block -- names the dead process. Round 37 proved the
+    # PROCESS EXIT scan is structurally blind to a death whose
+    # exit block never reached the log: the verdict read
+    # smss/winlogon (the last PROCESS EXIT block, r37 kd.log
+    # line 371) while the last two NTTERMINATE hits (lines
+    # 434/521) were lsass self-terminating (RtlExitUserProcess
+    # calls NtTerminateProcess twice, handle 0 then -1, exit
+    # 0xC0000001) and their PROCESS EXIT block never arrived --
+    # the transport was lost during the fourth hit's command,
+    # before the target resumed into PspExitProcess. The
+    # NTTERMINATE hit fires at the call, before the exit
+    # completes, so it is the earlier and more robust
+    # termination event. Rule: the last NTTERMINATE block
+    # before the shutdown hit (or the last overall when there
+    # is none) decides -- but only when it is a self-termination
+    # (handle 0 or -1) with a NONZERO exit code, the shape of
+    # an abnormal death. An exit-code-0 call is a normal exit
+    # (smss session 0) or a kernel-thread artifact (the round 30
+    # bad-read fixture: System, handle -1, exit 0), not
+    # evidence of the trigger death. A cross-process kill (any
+    # other handle) keeps the PROCESS EXIT derivation, which
+    # names the victim via `!process @rdx 0`; with no
+    # NTTERMINATE block at all the PROCESS EXIT derivation
+    # stands (round 26: wininit terminating lsass has no
+    # NTTERMINATE block in its log).
+    if ($ntBlocks.Count -gt 0) {
+        $shutdownIdxNt = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\*\*\* NTSHUTDOWNSYSTEM HIT \*\*\*\s*$') { $shutdownIdxNt = $i; break }
+        }
+        $beforeNt = @($ntBlocks | Where-Object { $shutdownIdxNt -lt 0 -or $_.Index -lt $shutdownIdxNt })
+        if ($beforeNt.Count -gt 0) {
+            $lastNt = $beforeNt[$beforeNt.Count - 1]
+            if ($null -ne $lastNt.Process -and ($lastNt.Handle -eq 0 -or $lastNt.Handle -eq -1) -and $lastNt.ExitCode32 -ne 0) {
+                $result.DeadProcess = $lastNt.Process
+                $result.DeadProcessKiller = $lastNt.Process
+            }
+        }
     }
     # Round 21 (seed rerun 21): name the shutdown caller. The
     # NtShutdownSystem breakpoint now runs `!thread`, whose output
