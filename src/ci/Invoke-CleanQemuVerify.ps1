@@ -2186,27 +2186,23 @@ function Write-CleanKdInitScript {
         # section 4). Round 37 proved the seed landed in the offline SYSTEM hive
         # while the live probe still reads MiniNT as absent -- so the
         # next kd.log must say whether the live registry differs from
-        # the image hive or the probe itself is unreliable: MININT is
-        # the baseline (ControlSet001, as in rounds 35-38, space
-        # form kept); MININT-NS asks the same key with the space
-        # before `}` removed -- the trailing-space experiment
-        # (r39-diag/mechanism-note.md §3-§5: `.catch { !reg
-        # querykey <path> }` may hand the extension a path ending
-        # in a space, so it looks up `MiniNT ` and never finds
-        # it). MININT-CCSNS asks CurrentControlSet, the path
+        # the image hive or the probe itself is unreliable. Round 39
+        # proved the trailing space was the root cause (same key, same
+        # hit: space form 4/4 fail, no-space form 4/4 found), so round
+        # 40 DELETES the MININT baseline (the space form) and keeps the
+        # six no-space probes: MININT-NS asks the same key with the space
+        # before `}` removed; MININT-CCSNS asks CurrentControlSet, the path
         # IsWinPEHost actually checks; MININT-POSNS is the
         # positive control (CrashControl, a key known to exist);
         # MININT-SELECTNS reads the live Select values;
         # MININT-FINDKCB tries the hash-table-only lookup;
         # MININT-HIVELIST proves whether the extension can reach
-        # the registry at all. All seven are `.catch`-guarded
+        # the registry at all. All six are `.catch`-guarded
         # (round 29: a failed read must not swallow the trailing
-        # `g`), and all seven run before `.reload /user` so their
+        # `g`), and all six run before `.reload /user` so their
         # output is already in the log even if the kdnet
         # transport is lost later in the command (round 37: the
         # fourth MININT read was lost).
-        '.echo *** MININT ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }'
         '.echo *** MININT-NS ***'
         '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}'
         '.echo *** MININT-CCSNS ***'
@@ -2245,6 +2241,18 @@ function Write-CleanKdInitScript {
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $ntTerminateCommand
+        # Round 40: observe whether the WinPE branch reaches the hive
+        # load (r40-diag/mechanism-note.md §2/§7). RegLoadKeyW reaches
+        # the kernel through ntdll!NtLoadKey (lsasrv!RegLoadKeyWinPE ->
+        # RegLoadKeyW -> KernelBase!RegLoadKeyW -> helper 0xb6f14 ->
+        # NtLoadKey, verified by IAT-slot mapping; NtLoadKeyEx is never
+        # called on that path, so one breakpoint is enough). Entry reads
+        # the file name (r8 = PUNICODE_STRING FileName) and the key name
+        # (rdx = POBJECT_ATTRIBUTES, ObjectName at +0x10 -- should read
+        # TargetSoftware); `gu` steps out so `? @rax` reads the
+        # NTSTATUS. `gu` is `.catch`-guarded (round 29: a failed command
+        # must never swallow the trailing `g`). No `.if`.
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; .catch { du poi(@r8+8) }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { gu }; .echo *** NTLOADKEY RET ***; .catch { ? @rax }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'

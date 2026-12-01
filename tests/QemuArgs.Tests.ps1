@@ -2241,8 +2241,8 @@ Describe 'Round 27 KD launch probe' {
         # breakpoint after them. Round 31 removes the wininit panic
         # breakpoint, the `sxe ld:wininit` trap and the bare `ld
         # wininit` (nine rounds deferred, zero产出), so the script
-        # is 10 lines.
-        $lines.Count | Should -Be 10
+        # is 11 lines (round 40: NtLoadKey breakpoint at index 6).
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match 'KEBUGCHECKEX HIT'
@@ -2250,10 +2250,10 @@ Describe 'Round 27 KD launch probe' {
         $lines[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         $lines[4] | Should -Match 'bu nt!PspExitProcess'
         $lines[5] | Should -Match 'bu nt!NtTerminateProcess'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'finds kd.exe next to cdb.exe and returns null when it is absent' {
@@ -2726,16 +2726,16 @@ DBGHELP: Timeout to store: d:\a\mic-pe\mic-pe\verify-clean-out\kd-symbols*https:
         # them. Round 31 deletes the wininit panic breakpoint, the
         # `sxe ld:wininit` trap and the bare `ld wininit` (nine
         # rounds deferred, zero产出), so NtTerminateProcess sits at
-        # index 5 and the script is 10 lines.
+        # index 5 and the script is 11 lines (round 40: NtLoadKey at index 6).
         $init[2] | Should -Match 'bu nt!NtShutdownSystem'
         $init[3] | Should -Match 'bu nt!HalpPowerWriteResetCommand'
         $init[4] | Should -Match 'bu nt!PspExitProcess'
         $init[5] | Should -Match 'bu nt!NtTerminateProcess'
-        $init[6] | Should -Be 'bl'
-        $init[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[8] | Should -Be 'g'
-        $init[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
-        $init.Count | Should -Be 10
+        $init[7] | Should -Be 'bl'
+        $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[9] | Should -Be 'g'
+        $init[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init.Count | Should -Be 11
     }
 
     It 'locates symchk.exe next to cdb.exe and returns null without it' {
@@ -3170,7 +3170,7 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # the script runs.
         Write-CleanKdInitScript -InitScriptPath $script:r33KdInit
         $init = Get-Content -LiteralPath $script:r33KdInit
-        $init.Count | Should -Be 10
+        $init.Count | Should -Be 11
         $init[0] | Should -Be '.echo *** KD-INIT START ***'
         $init[1] | Should -Match 'bu nt!KeBugCheckEx'
         $init[1] | Should -Match 'du poi\(@r8\+8\)'
@@ -3182,10 +3182,10 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # (nine rounds deferred, zero产出), so NtTerminateProcess
         # sits at index 5 and `bl` at index 6.
         $init[5] | Should -Match 'bu nt!NtTerminateProcess'
-        $init[6] | Should -Be 'bl'
-        $init[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $init[8] | Should -Be 'g'
-        $init[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $init[7] | Should -Be 'bl'
+        $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[9] | Should -Be 'g'
+        $init[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
     It 'probes MiniNT with !reg in the NtTerminateProcess breakpoint (round 35)' {
@@ -3203,7 +3203,7 @@ Describe 'Round 33 minimal init script (g only) and TCP rollback' {
         # landed (the key is found) instead of the kernel creating it.
         Write-CleanKdInitScript -InitScriptPath $script:r33KdInit
         $init = Get-Content -LiteralPath $script:r33KdInit
-        $init.Count | Should -Be 10
+        $init.Count | Should -Be 11
         $init[5] | Should -Match 'bu nt!NtTerminateProcess'
         $init[5] | Should -Match 'MININT'
         $init[5] | Should -Match '!reg querykey'
@@ -3563,7 +3563,7 @@ Evaluate expression: 18446744073709551640 = ffffffffc0000428
         # ld:wininit` trap and the bare `ld wininit` are deleted
         # (nine rounds deferred, zero产出), so the script is 10
         # lines.
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[1] | Should -Match '\? @rcx; \? @rdx; \? @r8; \? @r9; \? poi\(@rsp\+0x20\)'
         # The `du` lines stay (they are the 0x5A strings), but no
@@ -3731,7 +3731,7 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # deleted too (five rounds of `Memory access error`,
         # zero产出). NtTerminateProcess moves up to index 5 and
         # gains the LSA error-history reads.
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -3759,11 +3759,11 @@ Shutdown occurred at (Sat Nov 28 19:49:02.937 2026 (UTC + 0:00))...unloading all
         # the exit command runs `.reload /user; k` after the
         # first `k`, so the user-mode frames resolve live.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
         ($lines -join "`n") | Should -Not -Match '\.if'
@@ -4540,8 +4540,8 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         $lines = Get-Content -LiteralPath $script:r21KdInit
         # Round 31: the `sxe ld:wininit` trap, the panic breakpoint
         # and the bare `ld wininit` are deleted (nine rounds
-        # deferred, zero产出); the script is 10 lines.
-        $lines.Count | Should -Be 10
+        # deferred, zero产出); the script is 11 lines (round 40: NtLoadKey at index 6).
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Match '^\s*\.echo \*\*\* KD-INIT START \*\*\*\s*$'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
         $lines[2] | Should -Match 'NTSHUTDOWNSYSTEM HIT'
@@ -4555,8 +4555,8 @@ Shutdown occurred at (Sat Nov 29 02:42:28.412 2026 (UTC + 0:00))...unloading all
         $lines[2] | Should -Match '\bk\b; r; \.reload /user; k; !thread; !peb; !process 0 0; g"$'
         $lines[2] | Should -Not -Match '\.trap'
         $lines[2] | Should -Not -Match '\.if'
-        $lines[8] | Should -Match '^\s*g\s*$'
-        $lines[9] | Should -Match 'KD-INIT G ISSUED'
+        $lines[9] | Should -Match '^\s*g\s*$'
+        $lines[10] | Should -Match 'KD-INIT G ISSUED'
     }
 
     It 'parses the shutdown caller process from the !thread Owning Process line (round 21)' {
@@ -4788,8 +4788,8 @@ Describe 'Round 42 seed (rerun 22) KD panic shutdown trigger' {
         # PspExitProcess LASTERROR read is deleted too (five
         # rounds of `Memory access error`, zero产出), so
         # NtTerminateProcess moves up to index 5 and gains the
-        # LSA error-history reads. The script is 10 lines.
-        $lines.Count | Should -Be 10
+        # LSA error-history reads. The script is 11 lines (round 40: NtLoadKey at index 6).
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -4798,11 +4798,11 @@ Describe 'Round 42 seed (rerun 22) KD panic shutdown trigger' {
         # after the first `k`, so the user-mode frames resolve
         # live to the process-internal caller.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
 
@@ -5017,7 +5017,7 @@ Describe 'Round 42 seed (rerun 23) KD wininit load trap' {
     It 'writes the init script with the LSA error-history reads (round 23; round 31 removes the wininit load trap)' {
         Write-CleanKdInitScript -InitScriptPath $script:r23KdInit
         $lines = Get-Content -LiteralPath $script:r23KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -5034,11 +5034,11 @@ Describe 'Round 42 seed (rerun 23) KD wininit load trap' {
         # zero产出), so NtTerminateProcess moves up to index 5
         # and gains the LSA error-history reads.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
     }
 
 }
@@ -5239,7 +5239,7 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with the process-exit breakpoint (round 24)' {
         Write-CleanKdInitScript -InitScriptPath $script:r24KdInit
         $lines = Get-Content -LiteralPath $script:r24KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -5281,11 +5281,11 @@ Shutdown occurred at (Sun Nov 29 09:52:48.240 2026 (UTC + 0:00))...unloading all
         # zero产出), so NtTerminateProcess moves up to index 5
         # and gains the LSA error-history reads.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
         ($lines -join "`n") | Should -Not -Match '\.if'
@@ -5678,7 +5678,7 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with the exit stack, the exit killer and the trap-frame panic read (round 26)' {
         Write-CleanKdInitScript -InitScriptPath $script:r26KdInit
         $lines = Get-Content -LiteralPath $script:r26KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         # Round 26: the shutdown command read the panic strings
@@ -5721,11 +5721,11 @@ Shutdown occurred at (Sun Nov 29 13:35:23.766 2026 (UTC + 0:00))...unloading all
         # zero产出), so NtTerminateProcess moves up to index 5
         # and gains the LSA error-history reads.
         $lines[4] | Should -Be 'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
         ($lines -join "`n") | Should -Not -Match '\.if'
@@ -6325,7 +6325,7 @@ Shutdown occurred at (Sun Nov 29 18:32:27.000 2026 (UTC + 0:00))...unloading all
     It 'writes the init script with the exit user-mode reload and no trap read (round 27; round 31 removes the panic breakpoint and the exit read)' {
         Write-CleanKdInitScript -InitScriptPath $script:r27KdInit
         $lines = Get-Content -LiteralPath $script:r27KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         # Round 27: no `.trap` anywhere -- the round 26 log
@@ -6352,11 +6352,11 @@ Shutdown occurred at (Sun Nov 29 18:32:27.000 2026 (UTC + 0:00))...unloading all
         # deleted (nine rounds deferred, zero产出), so the
         # NtTerminateProcess breakpoint moves up to index 5 and
         # gains the LSA error-history reads.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         ($lines -join "`n") | Should -Not -Match '\.trap'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
@@ -6663,7 +6663,7 @@ Owning Process            ffff8706f6ed3080       Image:         wininit.exe
     It 'writes the init script with the last-error read and the NtTerminateProcess breakpoint (round 29; round 31 removes the panic breakpoint and the exit read)' {
         Write-CleanKdInitScript -InitScriptPath $script:r29KdInit
         $lines = Get-Content -LiteralPath $script:r29KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         $lines[1] | Should -Match 'bu nt!KeBugCheckEx'
         $lines[2] | Should -Match 'bu nt!NtShutdownSystem'
@@ -6684,11 +6684,11 @@ Owning Process            ffff8706f6ed3080       Image:         wininit.exe
         # breakpoints; at its entry the thread is still alive and
         # the TEB is valid, so this is the earliest point the
         # LastErrorValue can be read.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         ($lines -join "`n") | Should -Not -Match '\.trap'
         # No `.if` anywhere: a breakpoint command that fails to parse
         # would swallow `g` and freeze the guest at the breakpoint.
@@ -6979,7 +6979,7 @@ Evaluate expression: 3221226021 = 00000000`c0000225
     It 'writes the init script with the .catch-guarded last-error reads (round 30; round 31 removes the panic breakpoint and the exit read)' {
         Write-CleanKdInitScript -InitScriptPath $script:r30KdInit
         $lines = Get-Content -LiteralPath $script:r30KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         # Round 31: the exit command's LASTERROR read is deleted
         # (five rounds of `Memory access error`, zero产出 -- the
@@ -6993,11 +6993,11 @@ Evaluate expression: 3221226021 = 00000000`c0000225
         # deleted (nine rounds deferred, zero产出), so the
         # NtTerminateProcess breakpoint moves up to index 5 and
         # gains the LSA error-history reads.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         ($lines -join "`n") | Should -Not -Match '\.trap'
         # No `.if` anywhere: a breakpoint command that fails to
         # parse would swallow `g` and freeze the guest at the
@@ -7366,7 +7366,7 @@ Evaluate expression: 3221226021 = 00000000`c0000225
     It 'writes the init script with the LSA error-history reads (round 31)' {
         Write-CleanKdInitScript -InitScriptPath $script:r31KdInit
         $lines = Get-Content -LiteralPath $script:r31KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         # Round 31: the PspExitProcess command drops its LASTERROR
         # read -- five rounds, five `Memory access error`s (the
@@ -7388,11 +7388,11 @@ Evaluate expression: 3221226021 = 00000000`c0000225
         # `A + (B - 1) * 0x10` would compute `(A + B - 1) * 0x10`
         # -- a garbage address. `A + ((B - 1) * 0x10)` is the
         # array + (count-1)*16 actually intended.
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # Round 31: the wininit panic breakpoint, the `sxe
         # ld:wininit` trap and the bare `ld wininit` are all
         # deleted -- nine rounds deferred, zero产出, and the
@@ -8010,7 +8010,7 @@ Evaluate expression: 3221225473 = 00000000`c0000001
     It 'writes the init script with the full LSA error-history read (round 32)' {
         Write-CleanKdInitScript -InitScriptPath $script:r32KdInit
         $lines = Get-Content -LiteralPath $script:r32KdInit
-        $lines.Count | Should -Be 10
+        $lines.Count | Should -Be 11
         $lines[0] | Should -Be '.echo *** KD-INIT START ***'
         # Round 32: the NtTerminateProcess breakpoint reads the
         # WHOLE lsasrv error history, not just the last entry
@@ -8025,17 +8025,17 @@ Evaluate expression: 3221225473 = 00000000`c0000001
         # so a failed read prints an error line and never swallows
         # `g`. Five fixed + last covers count <= 6 fully; a longer
         # history loses its middle entries (documented limit).
-        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
-        $lines[6] | Should -Be 'bl'
-        $lines[7] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
-        $lines[8] | Should -Be 'g'
-        $lines[9] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        $lines[5] | Should -Be 'bu nt!NtTerminateProcess ".echo *** NTTERMINATE HIT ***; !thread; ? @rcx; ? @rdx; .catch { ? poi(poi(@$thread+0xf0)+0x68) }; .echo *** MININT-NS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}; .echo *** MININT-CCSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}; .echo *** MININT-POSNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-SELECTNS ***; .catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}; .echo *** MININT-FINDKCB ***; .catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}; .echo *** MININT-HIVELIST ***; .catch { !reg hivelist }; .reload /user; .echo *** LSAERR ***; .catch { ? dwo(lsasrv+0x177c48) }; .catch { ? poi(lsasrv+0x177c40) }; .echo *** LSAERR 0 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x0) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x8) }; .echo *** LSAERR 1 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x10) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x18) }; .echo *** LSAERR 2 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x20) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x28) }; .echo *** LSAERR 3 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x30) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x38) }; .echo *** LSAERR 4 ***; .catch { ? poi(poi(lsasrv+0x177c40) + 0x40) }; .catch { du poi(poi(lsasrv+0x177c40) + 0x48) }; .echo *** LSAERR LAST ***; .catch { ? poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10)) }; .catch { du poi(poi(lsasrv+0x177c40) + ((dwo(lsasrv+0x177c48) - 1) * 0x10 + 8)) }; g"'
+        $lines[7] | Should -Be 'bl'
+        $lines[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $lines[9] | Should -Be 'g'
+        $lines[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
         # Every read is `.catch`-guarded: 1 LastError + count +
         # array + 5 entries x 2 + last x 2 = 15 `.catch`es, plus
-        # 7 for the round 39 `!reg` probes (MININT + MININT-NS +
+        # 6 for the round 40 `!reg` probes (MININT-NS +
         # MININT-CCSNS + MININT-POSNS + MININT-SELECTNS +
-        # MININT-FINDKCB + MININT-HIVELIST) = 22.
-        ([regex]::Matches($lines[5], '\.catch').Count) | Should -Be 22
+        # MININT-FINDKCB + MININT-HIVELIST) = 21.
+        ([regex]::Matches($lines[5], '\.catch').Count) | Should -Be 21
         ($lines -join "`n") | Should -Match '\.catch \{ \? dwo\(lsasrv\+0x177c48\) \}'
         ($lines -join "`n") | Should -Match '\.catch \{ \? poi\(lsasrv\+0x177c40\) \}'
         ($lines -join "`n") | Should -Match 'LSAERR 0'
@@ -8453,7 +8453,7 @@ Describe 'Round 42 seed (rerun 38) KD MiniNT discrimination probes and NTTERMINA
         # hive or the probe itself is unreliable.
         Write-CleanKdInitScript -InitScriptPath $script:r38KdInit
         $init = Get-Content -LiteralPath $script:r38KdInit
-        $init.Count | Should -Be 10
+        $init.Count | Should -Be 11
         $init[5] | Should -Match 'bu nt!NtTerminateProcess'
         $init[5] | Should -Match 'MININT'
         $init[5] | Should -Match 'MININT-CCS'
@@ -8478,8 +8478,8 @@ Describe 'Round 42 seed (rerun 38) KD MiniNT discrimination probes and NTTERMINA
         $cmd = (Get-Content -LiteralPath $script:r38KdInit)[5]
         $reloadAt = $cmd.IndexOf('.reload /user')
         $reloadAt | Should -BeGreaterThan 0
-        # Round 39 superseded the four-probe set with seven probes (see r39-diag/mechanism-note.md §5); the placement rule is unchanged.
-        foreach ($marker in @('*** MININT ***', '*** MININT-NS ***', '*** MININT-CCSNS ***', '*** MININT-POSNS ***', '*** MININT-SELECTNS ***', '*** MININT-FINDKCB ***', '*** MININT-HIVELIST ***')) {
+        # Round 39 superseded the four-probe set with seven probes (see r39-diag/mechanism-note.md §5); round 40 deletes the MININT baseline (proven broken space form), leaving six; the placement rule is unchanged.
+        foreach ($marker in @('*** MININT-NS ***', '*** MININT-CCSNS ***', '*** MININT-POSNS ***', '*** MININT-SELECTNS ***', '*** MININT-FINDKCB ***', '*** MININT-HIVELIST ***')) {
             $at = $cmd.IndexOf($marker)
             $at | Should -BeGreaterThan -1
             $at | Should -BeLessThan $reloadAt
@@ -8751,26 +8751,28 @@ Describe 'Round 42 seed (rerun 39) KD trailing-space probe fix' {
         Remove-Item -LiteralPath $script:r39Dir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It 'carries the seven round 39 registry probes in the NtTerminateProcess breakpoint (round 39)' {
+    It 'carries the six round 40 registry probes in the NtTerminateProcess breakpoint (round 40)' {
         # Round 39 (r39-diag/mechanism-note.md §5): the round 38
         # probes all read `Could not find key` including the
         # must-exist Select and CrashControl, and the output
         # echoes the queried path with a trailing space -- the
         # `.catch { !reg querykey <path> }` block may be handing
-        # the extension a path with a trailing space. Seven
-        # probes now: the MININT baseline keeps the round 38
-        # space form, MININT-NS / MININT-CCSNS / MININT-POSNS /
-        # MININT-SELECTNS drop the space before `}`, MININT-FINDKCB
-        # tries the hash-table-only lookup, and MININT-HIVELIST
-        # proves whether the extension can reach the registry at
-        # all. `!reg keyinfo` is deliberately absent: it needs
+        # the extension a path with a trailing space. Round 40
+        # deletes the MININT baseline (round 39 proved it is a
+        # broken space form: same key, same hit, 4/4 fail with
+        # the space vs 4/4 found without it). Six probes remain,
+        # all no-space form: MININT-NS / MININT-CCSNS /
+        # MININT-POSNS / MININT-SELECTNS, MININT-FINDKCB tries
+        # the hash-table-only lookup, and MININT-HIVELIST proves
+        # whether the extension can reach the registry at all.
+        # `!reg keyinfo` is deliberately absent: it needs
         # addresses from a previous probe's output and cannot be
         # chained inside one static breakpoint command.
         Write-CleanKdInitScript -InitScriptPath $script:r39KdInit
         $init = Get-Content -LiteralPath $script:r39KdInit
-        $init.Count | Should -Be 10
+        $init.Count | Should -Be 11
         $init[5] | Should -Match 'bu nt!NtTerminateProcess'
-        foreach ($m in @('MININT', 'MININT-NS', 'MININT-CCSNS', 'MININT-POSNS', 'MININT-SELECTNS', 'MININT-FINDKCB', 'MININT-HIVELIST')) {
+        foreach ($m in @('MININT-NS', 'MININT-CCSNS', 'MININT-POSNS', 'MININT-SELECTNS', 'MININT-FINDKCB', 'MININT-HIVELIST')) {
             $init[5] | Should -Match $m
         }
         $init[5] | Should -Match '!reg querykey'
@@ -8785,26 +8787,7 @@ Describe 'Round 42 seed (rerun 39) KD trailing-space probe fix' {
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
-    It 'keeps the space-form baseline beside the no-space form for the same key (round 39)' {
-        # The decisive A/B: the baseline MININT probe keeps the
-        # trailing space before `}` (round 38 form) while MININT-NS
-        # queries the SAME ControlSet001 MiniNT key with the space
-        # removed. If the space is the root cause, only the
-        # no-space form can ever read the key -- one hit decides
-        # it (r39-diag/mechanism-note.md §4-§5).
-        Write-CleanKdInitScript -InitScriptPath $script:r39KdInit
-        $cmd = (Get-Content -LiteralPath $script:r39KdInit)[5]
-        $cmd.Contains('MiniNT }') | Should -BeTrue
-        $cmd.Contains('MiniNT}') | Should -BeTrue
-        $cmd.Contains('CrashControl}') | Should -BeTrue
-        $cmd.Contains('Select}') | Should -BeTrue
-        # Exactly two probes end in `MiniNT}` (NS + CCSNS); the
-        # baseline is the only `MiniNT }` (space) probe.
-        ([regex]::Matches($cmd, 'MiniNT\}')).Count | Should -Be 2
-        ([regex]::Matches($cmd, 'MiniNT \}')).Count | Should -Be 1
-    }
-
-    It 'runs the seven probes before .reload /user so their output survives a late transport loss (round 39)' {
+    It 'runs the six probes before .reload /user so their output survives a late transport loss (round 39)' {
         # Same placement rule as round 38 (round 37 lost the
         # transport during the fourth MININT read because the
         # probe sat after the LSAERR reads at the tail of the
@@ -8815,7 +8798,7 @@ Describe 'Round 42 seed (rerun 39) KD trailing-space probe fix' {
         $cmd = (Get-Content -LiteralPath $script:r39KdInit)[5]
         $reloadAt = $cmd.IndexOf('.reload /user')
         $reloadAt | Should -BeGreaterThan 0
-        foreach ($marker in @('*** MININT ***', '*** MININT-NS ***', '*** MININT-CCSNS ***', '*** MININT-POSNS ***', '*** MININT-SELECTNS ***', '*** MININT-FINDKCB ***', '*** MININT-HIVELIST ***')) {
+        foreach ($marker in @('*** MININT-NS ***', '*** MININT-CCSNS ***', '*** MININT-POSNS ***', '*** MININT-SELECTNS ***', '*** MININT-FINDKCB ***', '*** MININT-HIVELIST ***')) {
             $at = $cmd.IndexOf($marker)
             $at | Should -BeGreaterThan -1
             $at | Should -BeLessThan $reloadAt
@@ -8827,9 +8810,9 @@ Describe 'Round 42 seed (rerun 39) KD trailing-space probe fix' {
         $cmd | Should -Match '\.catch \{ !reg hivelist'
     }
 
-    It 'mock stores the seven round 39 probe paths with single backslashes (round 39)' {
+    It 'mock stores the six round 40 probe paths with single backslashes (round 40)' {
         # The stored command (after kd's C-style unescape) must
-        # carry all seven probe paths with single backslashes --
+        # carry all six probe paths with single backslashes --
         # the form `!reg querykey` needs -- and no
         # backslash-stripped malformed path may survive (round 36
         # lesson: a single backslash before a letter is dropped).
@@ -8856,5 +8839,159 @@ Describe 'Round 42 seed (rerun 39) KD trailing-space probe fix' {
             $stored[0].Contains('REGISTRYMACHINESYSTEM') | Should -BeFalse
         }
         finally { Stop-R39MockKd -Proc $proc }
+    }
+}
+
+Describe 'Round 42 seed (rerun 40) KD NtLoadKey observation breakpoint' {
+    BeforeAll {
+        # Same dot-source pattern as the round 39 block.
+        $script:r40Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r40-$(Get-Random)"
+        $script:r40Share = Join-Path $script:r40Dir 'share'
+        New-Item -ItemType Directory -Path $script:r40Share -Force | Out-Null
+        $script:r40Iso = Join-Path $script:r40Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r40Iso -Force | Out-Null
+        $script:r40Work = Join-Path $script:r40Dir 'work'
+        New-Item -ItemType Directory -Path $script:r40Work -Force | Out-Null
+        $script:r40Code = Join-Path $script:r40Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r40Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r40Iso -OvmfPath $script:r40Code -WorkDir $script:r40Work
+        $script:r40Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r40KdInit = Join-Path $script:r40Work 'kd-init.txt'
+        $script:r40MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r40Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R40MockKd {
+            # Same launcher as the round 39 block.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r40Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r40MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R40MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r40MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r40Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'adds the NtLoadKey observation breakpoint after NtTerminateProcess (round 40)' {
+        # Round 40 (r40-diag/mechanism-note.md §2/§7): RegLoadKeyW
+        # reaches the kernel through ntdll!NtLoadKey -- the chain
+        # lsasrv!RegLoadKeyWinPE -> RegLoadKeyW -> KernelBase!
+        # RegLoadKeyW -> helper 0xb6f14 -> NtLoadKey is verified
+        # by IAT-slot mapping, and NtLoadKeyEx is never called on
+        # that path -- so ONE new breakpoint observes whether the
+        # WinPE branch reaches the hive load and what it returns.
+        # The script grows from 10 lines to 11; the five older
+        # breakpoints are all load-bearing, so nothing is removed
+        # to keep the count at 10.
+        Write-CleanKdInitScript -InitScriptPath $script:r40KdInit
+        $init = Get-Content -LiteralPath $script:r40KdInit
+        $init.Count | Should -Be 11
+        $init[5] | Should -Match 'bu nt!NtTerminateProcess'
+        $init[6] | Should -Match 'bu nt!NtLoadKey'
+        $init[6] | Should -Match 'NTLOADKEY'
+        $init[6] | Should -Match 'NTLOADKEY RET'
+        # Entry reads: r8 = PUNICODE_STRING FileName (Buffer at
+        # +8); rdx = POBJECT_ATTRIBUTES, ObjectName at +0x10, its
+        # Buffer at +8 -- the key name should read TargetSoftware.
+        $init[6] | Should -Match 'du poi\(@r8\+8\)'
+        $init[6] | Should -Match 'du poi\(poi\(@rdx\+0x10\)\+8\)'
+        # `gu` steps out to the return so `? @rax` reads the
+        # NTSTATUS; it is `.catch`-guarded (round 29: a failed
+        # command must never swallow the trailing `g`).
+        $init[6] | Should -Match '\.catch \{ gu \}'
+        $init[6] | Should -Match '\? @rax'
+        $init[6] | Should -Match '; g"$'
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 4
+        $init[7] | Should -Be 'bl'
+        $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
+        $init[9] | Should -Be 'g'
+        $init[10] | Should -Be '.echo *** KD-INIT G ISSUED ***'
+        # No `.if` anywhere: a breakpoint command that fails to parse
+        # would swallow `g` and freeze the guest at the breakpoint.
+        ($init -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'drops the space-form MININT baseline probe (round 40)' {
+        # Round 39 proved the trailing-space baseline is a broken
+        # form (same key, same hit, 4/4 fail with the space vs 4/4
+        # found without it). The baseline is deleted; the six
+        # no-space probes stay, before `.reload /user`.
+        Write-CleanKdInitScript -InitScriptPath $script:r40KdInit
+        $cmd = (Get-Content -LiteralPath $script:r40KdInit)[5]
+        $cmd.Contains('MiniNT }') | Should -BeFalse
+        $cmd.Contains('MiniNT}') | Should -BeTrue
+        # Exactly two probes end in `MiniNT}` (NS + CCSNS); the
+        # baseline was the only `MiniNT }` (space) probe.
+        ([regex]::Matches($cmd, 'MiniNT\}')).Count | Should -Be 2
+        ([regex]::Matches($cmd, 'MiniNT \}')).Count | Should -Be 0
+        foreach ($m in @('MININT-NS', 'MININT-CCSNS', 'MININT-POSNS', 'MININT-SELECTNS', 'MININT-FINDKCB', 'MININT-HIVELIST')) {
+            $cmd | Should -Match $m
+        }
+        $cmd | Should -Not -Match '\*\*\* MININT \*\*\*'
+        # NtTerminateProcess still carries 15 LSAERR reads + 6
+        # probes = 21 `.catch`es (round 39: 22 with the baseline).
+        ([regex]::Matches($cmd, '\.catch').Count) | Should -Be 21
+    }
+
+    It 'mock stores the NtLoadKey breakpoint command (round 40)' {
+        # The stored command (after kd's C-style unescape) must
+        # carry the NtLoadKey line -- it has no backslashes, so
+        # the round 36 escape model cannot mangle it.
+        $init = Join-Path $script:r40Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r40Work 'micpe-kd-r40ntloadkey.log'
+        $proc = Start-R40MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $stored = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
+            $stored.Count | Should -Be 1
+            $stored[0] | Should -Match 'NTLOADKEY'
+            $stored[0] | Should -Match 'NTLOADKEY RET'
+            $stored[0] | Should -Match 'gu'
+            $stored[0] | Should -Match '\? @rax'
+        }
+        finally { Stop-R40MockKd -Proc $proc }
     }
 }
