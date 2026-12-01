@@ -2236,38 +2236,57 @@ function Write-CleanKdInitScript {
         'bu nt!HalpPowerWriteResetCommand ".echo *** HALPPOWERWRITERESETCOMMAND HIT ***; k; r; g"'
         'bu nt!PspExitProcess ".echo *** PROCESS EXIT ***; k; .reload /user; k; !thread; !process @rdx 0; g"'
         $ntTerminateCommand
-        # Round 44: the NtLoadKey entry breakpoint records the file
-        # name and the key name, and now also prints `!thread` so
-        # the calling process is visible (r43: two hits, different
-        # addresses, caller never printed). The register map is
-        # corrected (r42, live-confirmed in r43): NtLoadKey takes
-        # only two POBJECT_ATTRIBUTES (TargetKey in rcx, SourceFile
-        # in rdx); r40's `du poi(@r8+8)` read a nonexistent third
-        # parameter and failed with Memory access error in r41.
-        # Entry reads the file name (rdx, should read
-        # `\??\X:\MICPE\system32\config\software`) and the key name
-        # (rcx, should read TargetSoftware). Both commands are
-        # `.catch`-guarded (round 29: a failed command must never
-        # swallow the trailing `g`). No `.if`.
-        # Round 44 DELETES the `bu KernelBase+0xb704d` return
-        # breakpoint (r44-diag/mechanism-note.md §1). r43 proved
-        # it never resolves in a kernel kdnet session: `bl` showed
-        # it `u`, and the log carried 189 `Unable to resolve
-        # unqualified symbol` lines. KernelBase.dll is user-mode,
-        # not in the kernel debugger's module table, and user-mode
-        # module load events never reach the debugger (r22-r30) --
-        # so a module-relative `bu` has no event that can ever
-        # resolve it. The offset itself was right (0xb704d,
-        # verified by disassembly of r162's KernelBase.dll: the
-        # call at 0xb7046 is `48 ff 15 ...`, 7 bytes, return
-        # address 0xb7046+7; the next real instruction is
-        # `mov %eax,%ebx`, so @rax still holds the NTSTATUS
-        # there); the parse timing was the failure, not the
-        # offset. The return value is read by the LSAERR block
-        # instead (r44 §2/§4): the verdict table no longer takes
-        # RET as input. Do not re-add a module-relative `bu` on a
-        # user-mode DLL as the sole RET source.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
+        # Round 46: the NtLoadKey entry breakpoint records the file
+        # name and the key name, prints `!thread` so the calling
+        # process is visible (r43: two hits, different addresses,
+        # caller never printed) -- and now also arms a live
+        # one-shot return breakpoint (r46-diag/mechanism-note.md
+        # §2). After `.reload /user` it sets `bp /1
+        # kernelbase+0xb704d "<RET command>"`, reading @rax
+        # (RegLoadKeyW's NTSTATUS) when the helper returns. `bp`
+        # evaluates the address immediately -- unlike the deleted
+        # static `bu`, which could never resolve -- and `/1`
+        # deletes it after the first hit, so each entry hit
+        # re-arms its own return breakpoint. No `/p`: KernelBase
+        # is a KnownDll, one absolute address serves wininit and
+        # lsass (r45 kd.log: both hits' stacks show 0x8476704d,
+        # and the module table lists KERNELBASE.dll at
+        # 7ffd846b0000; 0x846b0000 + 0xb704d = 0x8476704d). The
+        # address is evaluated live at hit time (ASLR
+        # re-randomises the base every boot, so r45's value must
+        # not be baked in). The RET command is minimal (echo,
+        # `? @rax`, `!thread`, `g`) and needs no reload; the
+        # `bp` and both RET reads are `.catch`-guarded (round
+        # 29: a failed command must never swallow the trailing
+        # `g`). The inner command string is escaped `\"...\"`
+        # (kd parses `bu "..."` with C-style escapes, round 36).
+        # The register map is corrected (r42, live-confirmed in
+        # r43): NtLoadKey takes only two POBJECT_ATTRIBUTES
+        # (TargetKey in rcx, SourceFile in rdx); r40's `du
+        # poi(@r8+8)` read a nonexistent third parameter and
+        # failed with Memory access error in r41. Entry reads
+        # the file name (rdx, should read
+        # `\??\X:\MICPE\system32\config\software`) and the key
+        # name (rcx, should read TargetSoftware). No `.if`.
+        # Round 44 DELETES the static `bu KernelBase+0xb704d`
+        # return breakpoint (r44-diag/mechanism-note.md §1). r43
+        # proved it never resolves in a kernel kdnet session:
+        # `bl` showed it `u`, and the log carried 189 `Unable
+        # to resolve unqualified symbol` lines. KernelBase.dll
+        # is user-mode, not in the kernel debugger's module
+        # table, and user-mode module load events never reach
+        # the debugger (r22-r30) -- so a module-relative `bu`
+        # has no event that can ever resolve it. The offset
+        # itself was right (0xb704d, verified by disassembly of
+        # r162's KernelBase.dll: the call at 0xb7046 is `48 ff
+        # 15 ...`, 7 bytes, return address 0xb7046+7; the next
+        # real instruction is `mov %eax,%ebx`, so @rax still
+        # holds the NTSTATUS there); the parse timing was the
+        # failure, not the offset. Do not re-add a module-
+        # relative `bu` on a user-mode DLL as the sole RET
+        # source -- round 46 reads the return with a live `bp`
+        # instead.
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; .catch { !thread }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'

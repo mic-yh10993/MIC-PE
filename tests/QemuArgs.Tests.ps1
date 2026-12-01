@@ -8867,7 +8867,7 @@ Describe 'Round 42 seed (rerun 39) KD trailing-space probe fix' {
     }
 }
 
-Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (return breakpoint removed in round 44)' {
+Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (live one-shot return breakpoint in round 46)' {
     BeforeAll {
         # Same dot-source pattern as the round 39 block.
         $script:r42Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r42-$(Get-Random)"
@@ -8936,19 +8936,24 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (return breakpo
         Remove-Item -LiteralPath $script:r42Dir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It 'entry breakpoint only: the return breakpoint is deleted (round 44)' {
-        # Round 44 (r44-diag/mechanism-note.md §1): r43 proved
-        # `bu KernelBase+0xb704d` never resolves in a kernel kdnet
-        # session -- `bl` showed it `u`, and the log carried 189
-        # `Unable to resolve unqualified symbol` lines. KernelBase
-        # is user-mode, not in the kernel debugger's module table,
-        # and user-mode module load events never reach the debugger
-        # (r22-r30), so the r42 static return breakpoint was
-        # structurally unworkable, not merely mistimed. It is
-        # deleted (12 lines -> 11, 7 breakpoints -> 6); the entry
-        # line keeps the corrected register map and gains `!thread`.
-        # The offset itself was right (0xb704d, verified by
-        # disassembly); the parse timing was the failure.
+    It 'entry breakpoint arms a live one-shot return breakpoint (round 46)' {
+        # Round 46 (r46-diag/mechanism-note.md §0/§2): the r44
+        # deletion stands for the STATIC `bu KernelBase+0xb704d`
+        # line (r43: it never resolves -- `bl` showed it `u`,
+        # 189 `Unable to resolve` lines), but the return value
+        # is now read by a DYNAMIC breakpoint: the entry command
+        # reloads user symbols and sets `bp /1
+        # kernelbase+0xb704d "<RET command>"` at hit time, when
+        # the module IS in the debugger's table. `bp` evaluates
+        # immediately (unlike `bu`'s deferred resolution); `/1`
+        # is one-shot, so each entry hit re-arms its own return
+        # breakpoint. No `/p`: KernelBase is a KnownDll, one
+        # absolute address serves wininit and lsass (r45 kd.log:
+        # both hits' stacks show 0x8476704d, and the module table
+        # lists KERNELBASE.dll at 7ffd846b0000; 0x846b0000 +
+        # 0xb704d = 0x8476704d). The offset itself was right
+        # (0xb704d, verified by disassembly); the parse timing
+        # was the failure, and the timing is now live.
         Write-CleanKdInitScript -InitScriptPath $script:r42KdInit
         $init = Get-Content -LiteralPath $script:r42KdInit
         $init.Count | Should -Be 11
@@ -8959,12 +8964,25 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (return breakpo
         $init[6] | Should -Match 'du poi\(poi\(@rcx\+0x10\)\+8\)'
         $init[6] | Should -Match '!thread'
         $init[6] | Should -Not -Match 'gu'
-        $init[6] | Should -Not -Match 'NTLOADKEY RET'
-        $init[6] | Should -Not -Match '\? @rax'
+        $init[6] | Should -Match 'NTLOADKEY RET'
+        $init[6] | Should -Match '\? @rax'
+        $init[6] | Should -Match '\.reload /user'
+        $init[6] | Should -Match 'bp /1 kernelbase\+0xb704d'
+        $init[6] | Should -Not -Match '/p '
         $init[6] | Should -Match '; g"$'
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 2
-        ($init -join "`n") | Should -Not -Match 'KernelBase'
-        ($init -join "`n") | Should -Not -Match 'NTLOADKEY RET'
+        # Order: reload (for the module table) before the `bp`,
+        # the `bp` before the RET echo, the RET echo before the
+        # `du` reads (a failed `bp` must not swallow them).
+        $init[6].IndexOf('.reload /user') | Should -BeLessThan $init[6].IndexOf('bp /1 kernelbase')
+        $init[6].IndexOf('bp /1 kernelbase') | Should -BeLessThan $init[6].IndexOf('NTLOADKEY RET')
+        $init[6].IndexOf('NTLOADKEY RET') | Should -BeLessThan $init[6].IndexOf('du poi(poi(@rdx')
+        # Exactly two escaped inner quotes: the RET command is
+        # one quoted string inside the outer `bu "..."`.
+        ([regex]::Matches($init[6], '\\"').Count) | Should -Be 2
+        # `.catch` count: bp 1 + RET reads 2 + `du` reads 2 = 5.
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 5
+        ($init -join "`n") | Should -Match 'kernelbase'
+        ($init -join "`n") | Should -Match 'NTLOADKEY RET'
         $init[7] | Should -Be 'bl'
         $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $init[9] | Should -Be 'g'
@@ -9000,10 +9018,14 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (return breakpo
         ([regex]::Matches($cmd, '\.catch').Count) | Should -Be 19
     }
 
-    It 'mock stores the NtLoadKey entry line only (round 44)' {
+    It 'mock stores the NtLoadKey entry line with the live return breakpoint (round 46)' {
         # The stored commands (after kd's C-style unescape) must
-        # carry the entry line with `!thread` -- and no return
-        # breakpoint line at all (deleted in round 44).
+        # carry the entry line with `!thread`, the reload, and
+        # the one-shot `bp` whose inner command is a REAL quoted
+        # string (the `\"` escapes restored to `"` by the
+        # converter -- the model of r44 §3 question 3). Still no
+        # STATIC `bu KernelBase` line: the return breakpoint is
+        # set at runtime by the entry command, not at init.
         $init = Join-Path $script:r42Work 'kd-init.txt'
         Write-CleanKdInitScript -InitScriptPath $init
         $log = Join-Path $script:r42Work 'micpe-kd-r42ntloadkey.log'
@@ -9017,7 +9039,12 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (return breakpo
             $entry.Count | Should -Be 1
             $entry[0] | Should -Match 'NTLOADKEY'
             $entry[0] | Should -Match '!thread'
-            $entry[0] | Should -Not -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Match '\? @rax'
+            $entry[0] | Should -Match '\.reload /user'
+            $entry[0] | Should -Match 'kernelbase\+0xb704d "\.echo \*\*\* NTLOADKEY RET'
+            $entry[0] | Should -Not -Match '\\"'
             $entry[0] | Should -Not -Match 'gu'
             $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
             $ret.Count | Should -Be 0
@@ -9217,23 +9244,28 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         Remove-Item -LiteralPath $script:r44Dir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It 'init script is 11 lines with 6 breakpoints and no KernelBase return breakpoint (round 44)' {
+    It 'init script is 11 lines with 6 static breakpoints and a live return breakpoint in the entry command (round 46)' {
         # Round 44 (r44-diag/mechanism-note.md §0/§1): r43 proved
-        # `bu KernelBase+0xb704d` never resolves in a kernel kdnet
-        # session (KernelBase.dll is user-mode, not in the kernel
-        # debugger's module table; user-mode module load events
-        # never reach the debugger -- `bl` showed it `u`, and the
-        # log carried 189 `Unable to resolve unqualified symbol`
-        # lines). The r42 premise ("KernelBase is already loaded
-        # at the initial break-in, `bu` resolves at once, same
-        # mechanism as `bu nt!NtLoadKey`") is wrong: `nt` is the
-        # kernel itself, KernelBase is not. The dead line is
-        # deleted, not kept as decoration: 12 lines -> 11, 7
-        # breakpoints -> 6. The entry line keeps the corrected
-        # register map (rcx = TargetKey key name, rdx = SourceFile
-        # file name) and gains `!thread` so the calling process is
-        # printed (r43's two hits had different addresses but the
-        # caller was never printed).
+        # the STATIC `bu KernelBase+0xb704d` never resolves in a
+        # kernel kdnet session (KernelBase.dll is user-mode, not
+        # in the kernel debugger's module table; user-mode module
+        # load events never reach the debugger -- `bl` showed it
+        # `u`, and the log carried 189 `Unable to resolve
+        # unqualified symbol` lines). The r42 premise ("KernelBase
+        # is already loaded at the initial break-in, `bu` resolves
+        # at once, same mechanism as `bu nt!NtLoadKey`") is wrong:
+        # `nt` is the kernel itself, KernelBase is not. The dead
+        # STATIC line stays deleted: 12 lines -> 11, 7 breakpoints
+        # -> 6. Round 46 (r46-diag/mechanism-note.md §2) reads
+        # the return value a different way: the entry command
+        # reloads user symbols and sets a one-shot `bp` at the
+        # live-evaluated absolute address -- no static `bu` line,
+        # no extra init line, still 11 lines and 6 static
+        # breakpoints. The entry line keeps the corrected register
+        # map (rcx = TargetKey key name, rdx = SourceFile file
+        # name) and `!thread` so the calling process is printed
+        # (r43's two hits had different addresses but the caller
+        # was never printed).
         Write-CleanKdInitScript -InitScriptPath $script:r44KdInit
         $init = Get-Content -LiteralPath $script:r44KdInit
         $init.Count | Should -Be 11
@@ -9245,15 +9277,18 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         $init[6] | Should -Match 'du poi\(poi\(@rcx\+0x10\)\+8\)'
         $init[6] | Should -Match '!thread'
         $init[6] | Should -Not -Match 'gu'
-        $init[6] | Should -Not -Match 'NTLOADKEY RET'
-        $init[6] | Should -Not -Match '\? @rax'
+        $init[6] | Should -Match 'NTLOADKEY RET'
+        $init[6] | Should -Match '\? @rax'
+        $init[6] | Should -Match '\.reload /user'
+        $init[6] | Should -Match 'bp /1 kernelbase\+0xb704d'
         $init[6] | Should -Match '; g"$'
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 2
-        # No return breakpoint anywhere: no KernelBase line, no
-        # RET echo, no `? @rax` on any init line.
-        ($init -join "`n") | Should -Not -Match 'KernelBase'
-        ($init -join "`n") | Should -Not -Match 'NTLOADKEY RET'
-        ($init -join "`n") | Should -Not -Match '\? @rax'
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 5
+        # The return breakpoint lives in the entry command now:
+        # `kernelbase` appears, but never as a static `bu` line.
+        ($init -join "`n") | Should -Match 'kernelbase'
+        ($init -join "`n") | Should -Match 'NTLOADKEY RET'
+        ($init -join "`n") | Should -Match '\? @rax'
+        ($init -join "`n") | Should -Not -Match 'bu kernelbase'
         $init[7] | Should -Be 'bl'
         $init[8] | Should -Be '.echo *** KD-INIT BU ISSUED ***'
         $init[9] | Should -Be 'g'
@@ -9304,12 +9339,16 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         $cmd | Should -Match 'LSAERR LAST'
     }
 
-    It 'mock stores the NtLoadKey entry line only, no KernelBase return line (round 44)' {
+    It 'mock stores the NtLoadKey entry line with the live return breakpoint, no KernelBase bu line (round 46)' {
         # The stored commands (after kd's C-style unescape) must
-        # carry the entry line with `!thread` -- and no return
-        # breakpoint line at all. The r42 mock test asserted both
-        # lines; the return line is deleted in round 44, so its
-        # absence is the assertion now.
+        # carry the entry line with `!thread`, the reload, and
+        # the one-shot `bp` whose inner command is a REAL quoted
+        # string (the `\"` escapes restored to `"` by the
+        # converter -- the model of r44 §3 question 3). The r42
+        # mock test asserted both lines; the STATIC return line
+        # stays deleted in round 44, and round 46 sets the return
+        # breakpoint at runtime instead, so its absence as a `bu`
+        # line is still the assertion.
         $init = Join-Path $script:r44Work 'kd-init.txt'
         Write-CleanKdInitScript -InitScriptPath $init
         $log = Join-Path $script:r44Work 'micpe-kd-r44ntloadkey.log'
@@ -9323,7 +9362,12 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
             $entry.Count | Should -Be 1
             $entry[0] | Should -Match 'NTLOADKEY'
             $entry[0] | Should -Match '!thread'
-            $entry[0] | Should -Not -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Match '\? @rax'
+            $entry[0] | Should -Match '\.reload /user'
+            $entry[0] | Should -Match 'kernelbase\+0xb704d "\.echo \*\*\* NTLOADKEY RET'
+            $entry[0] | Should -Not -Match '\\"'
             $entry[0] | Should -Not -Match 'gu'
             $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
             $ret.Count | Should -Be 0
@@ -9447,5 +9491,195 @@ Describe 'Round 45 seed (rerun 44) KD evidence grace wait' {
         $verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
         $verify | Should -Match 'Wait-CleanKdLsassExit -KdLogPath \$kdLog -TimeoutSec 120 -PollIntervalSec 5 -QemuProcess \$qemu'
         $verify | Should -Match 'KD evidence grace wait'
+    }
+}
+
+Describe 'Round 46 seed (rerun 45) KD live one-shot return breakpoint for RegLoadKeyW' {
+    BeforeAll {
+        # Same dot-source pattern as the round 44 block.
+        $script:r46Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r46-$(Get-Random)"
+        $script:r46Share = Join-Path $script:r46Dir 'share'
+        New-Item -ItemType Directory -Path $script:r46Share -Force | Out-Null
+        $script:r46Iso = Join-Path $script:r46Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r46Iso -Force | Out-Null
+        $script:r46Work = Join-Path $script:r46Dir 'work'
+        New-Item -ItemType Directory -Path $script:r46Work -Force | Out-Null
+        $script:r46Code = Join-Path $script:r46Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r46Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r46Iso -OvmfPath $script:r46Code -WorkDir $script:r46Work
+        $script:r46Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r46KdInit = Join-Path $script:r46Work 'kd-init.txt'
+        $script:r46MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r46Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R46MockKd {
+            # Same launcher as the round 44 block.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r46Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r46MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R46MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r46MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r46Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'entry line arms the return breakpoint after reload, with escaped inner quotes (round 46)' {
+        # Round 46 (r46-diag/mechanism-note.md §2): the entry
+        # command reloads user symbols and sets a one-shot `bp`
+        # at the live-evaluated absolute address, reading @rax
+        # on return. Order matters: reload (module table) before
+        # the `bp`; the `bp` before the RET echo; the RET echo
+        # before the `du` reads, so a failed `bp` cannot swallow
+        # them. The inner RET command is one quoted string, so
+        # the raw line carries exactly two `\"` escapes. No `/p`
+        # (KnownDlls share the base -- r46-diag §1), no `gu`
+        # (r41: execution inside an event handler gets skipped),
+        # no `.if` (the init-script tests forbid it).
+        Write-CleanKdInitScript -InitScriptPath $script:r46KdInit
+        $init = Get-Content -LiteralPath $script:r46KdInit
+        $line = $init[6]
+        $line | Should -Match 'bu nt!NtLoadKey'
+        $line | Should -Match 'NTLOADKEY'
+        $line | Should -Match '!thread'
+        $line | Should -Match '\.reload /user'
+        $line | Should -Match 'bp /1 kernelbase\+0xb704d'
+        $line | Should -Match 'NTLOADKEY RET'
+        $line | Should -Match '\.catch \{ \? @rax \}'
+        $line | Should -Match '\.catch \{ !thread \}'
+        $line | Should -Match '!thread \}; g\\"'
+        $line | Should -Not -Match 'gu'
+        $line | Should -Not -Match '/p '
+        $line | Should -Match '; g"$'
+        $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
+        $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
+        $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
+        ([regex]::Matches($line, '\\"').Count) | Should -Be 2
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 5
+        ($init -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'mock round-trips the nested quotes to a real inner command (round 46)' {
+        # Round 46 (r46-diag/mechanism-note.md §3.1): kd parses
+        # `bu "..."` with C-style escapes, so `\"` restores to
+        # `"` in the stored command -- this is the MODEL of r44
+        # §3 question 3, not the live proof (the live proof is
+        # the `bl` echo in the CI kd.log). The mock converter
+        # already implements the rule (round 36); the test pins
+        # the round-trip for the new nested command so a
+        # generation regression is caught locally.
+        $init = Join-Path $script:r46Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r46Work 'micpe-kd-r46ntloadkey.log'
+        $proc = Start-R46MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
+            $entry.Count | Should -Be 1
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Match 'kernelbase\+0xb704d "\.echo \*\*\* NTLOADKEY RET'
+            $entry[0] | Should -Match '\.echo \*\*\* NTLOADKEY RET \*\*\*; \.catch \{ \? @rax \}; \.catch \{ !thread \}; g"'
+            $entry[0] | Should -Match 'g" \}; \.catch \{ du'
+            $entry[0] | Should -Not -Match '\\"'
+            $entry[0] | Should -Not -Match 'gu'
+            $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
+            $ret.Count | Should -Be 0
+        }
+        finally { Stop-R46MockKd -Proc $proc }
+    }
+
+    It 'init script stays 11 lines with 6 static breakpoints (round 46)' {
+        # The return breakpoint is set at runtime by the entry
+        # command -- it adds no init line and no static `bu`
+        # line. The `bl` at init still shows 6 breakpoints.
+        Write-CleanKdInitScript -InitScriptPath $script:r46KdInit
+        $init = Get-Content -LiteralPath $script:r46KdInit
+        $init.Count | Should -Be 11
+        (@($init | Where-Object { $_ -match '^bu nt!' }).Count) | Should -Be 6
+        (@($init | Where-Object { $_ -match '^bu kernelbase' }).Count) | Should -Be 0
+        (@($init | Where-Object { $_ -match 'kernelbase' }).Count) | Should -Be 1
+        $init[6] | Should -Match 'bu nt!NtLoadKey'
+    }
+
+    It 'RET marker does not break NTTERMINATE parsing (round 46)' {
+        # Round 46 (r46-diag/mechanism-note.md §2.4): the new
+        # `*** NTLOADKEY RET ***` marker matches no parser
+        # branch, and the NTTERMINATE block scan breaks at any
+        # `***` marker -- so a RET block sitting between two
+        # NTTERMINATE blocks must leave both blocks intact (the
+        # smss exit 0 and the lsass exit 0xC0000001 with its
+        # LastErrorValue), and its own Evaluate line must not
+        # leak into either block or into an LSAERR record.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 16:43:25.322 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0228.022c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTLOADKEY RET ***
+Evaluate expression: 0 = 00000000`00000000
+Owning Process            ffffa304a4d90080       Image:         wininit.exe
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4d8c080  Cid 0320.0324  Teb: 000000972f90b000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 203 = 00000000`000000cb
+'@
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 2
+        $parsed.NtTerminateBlocks[0].Process | Should -Be 'smss.exe'
+        $parsed.NtTerminateBlocks[0].ExitCode32 | Should -Be 0
+        $parsed.NtTerminateBlocks[1].Process | Should -Be 'lsass.exe'
+        $parsed.NtTerminateBlocks[1].ExitCode32 | Should -Be 3221225473
+        $parsed.NtTerminateBlocks[1].LastErrorValue | Should -Be 203
+        $parsed.LastErrorValue | Should -Be 203
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.LsaErrorRecorded | Should -BeFalse
     }
 }
