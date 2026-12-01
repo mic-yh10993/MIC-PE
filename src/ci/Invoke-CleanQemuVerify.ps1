@@ -2187,23 +2187,38 @@ function Write-CleanKdInitScript {
         # while the live probe still reads MiniNT as absent -- so the
         # next kd.log must say whether the live registry differs from
         # the image hive or the probe itself is unreliable: MININT is
-        # the baseline (ControlSet001, as in rounds 35-37); MININT-CCS asks
-        # CurrentControlSet, the path IsWinPEHost actually checks;
-        # MININT-POS is the positive control (CrashControl, a key
-        # known to exist); MININT-SELECT reads the live Select
-        # values. All four are `.catch`-guarded (round 29: a failed
-        # read must not swallow the trailing `g`), and all four run
-        # before `.reload /user` so their output is already in the
-        # log even if the kdnet transport is lost later in the
-        # command (round 37: the fourth MININT read was lost).
+        # the baseline (ControlSet001, as in rounds 35-38, space
+        # form kept); MININT-NS asks the same key with the space
+        # before `}` removed -- the trailing-space experiment
+        # (r39-diag/mechanism-note.md §3-§5: `.catch { !reg
+        # querykey <path> }` may hand the extension a path ending
+        # in a space, so it looks up `MiniNT ` and never finds
+        # it). MININT-CCSNS asks CurrentControlSet, the path
+        # IsWinPEHost actually checks; MININT-POSNS is the
+        # positive control (CrashControl, a key known to exist);
+        # MININT-SELECTNS reads the live Select values;
+        # MININT-FINDKCB tries the hash-table-only lookup;
+        # MININT-HIVELIST proves whether the extension can reach
+        # the registry at all. All seven are `.catch`-guarded
+        # (round 29: a failed read must not swallow the trailing
+        # `g`), and all seven run before `.reload /user` so their
+        # output is already in the log even if the kdnet
+        # transport is lost later in the command (round 37: the
+        # fourth MININT read was lost).
         '.echo *** MININT ***'
         '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT }'
-        '.echo *** MININT-CCS ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT }'
-        '.echo *** MININT-POS ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl }'
-        '.echo *** MININT-SELECT ***'
-        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select }'
+        '.echo *** MININT-NS ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\MiniNT}'
+        '.echo *** MININT-CCSNS ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT}'
+        '.echo *** MININT-POSNS ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}'
+        '.echo *** MININT-SELECTNS ***'
+        '.catch { !reg querykey \\REGISTRY\\MACHINE\\SYSTEM\\Select}'
+        '.echo *** MININT-FINDKCB ***'
+        '.catch { !reg findkcb \\REGISTRY\\MACHINE\\SYSTEM\\ControlSet001\\Control\\CrashControl}'
+        '.echo *** MININT-HIVELIST ***'
+        '.catch { !reg hivelist }'
         '.reload /user'
         '.echo *** LSAERR ***'
         '.catch { ? dwo(lsasrv+0x177c48) }'
