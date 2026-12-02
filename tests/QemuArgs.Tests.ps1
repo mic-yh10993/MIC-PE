@@ -8979,8 +8979,8 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (live one-shot 
         # Exactly two escaped inner quotes: the RET command is
         # one quoted string inside the outer `bu "..."`.
         ([regex]::Matches($init[6], '\\"').Count) | Should -Be 2
-        # `.catch` count: bp 1 + RET reads 2 + path probes 3 + `du` reads 2 = 8 (round 47).
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 8
+        # `.catch` count: bp 1 + RET read 1 + path probes 3 + `du` reads 2 = 7 (round 48: the RET command dropped its `!thread`).
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 7
         ($init -join "`n") | Should -Match 'kernelbase'
         ($init -join "`n") | Should -Match 'NTLOADKEY RET'
         $init[7] | Should -Be 'bl'
@@ -9283,7 +9283,8 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         $init[6] | Should -Match 'bp /1 kernelbase\+0xb704d'
         $init[6] | Should -Match '; g"$'
         # Round 47: `.catch` count 5 -> 8 (three path probes).
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 8
+        # Round 48: 8 -> 7 (the RET command dropped `!thread`).
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 7
         # The return breakpoint lives in the entry command now:
         # `kernelbase` appears, but never as a static `bu` line.
         ($init -join "`n") | Should -Match 'kernelbase'
@@ -9586,8 +9587,11 @@ Describe 'Round 46 seed (rerun 45) KD live one-shot return breakpoint for RegLoa
         $line | Should -Match 'bp /1 kernelbase\+0xb704d'
         $line | Should -Match 'NTLOADKEY RET'
         $line | Should -Match '\.catch \{ \? @rax \}'
-        $line | Should -Match '\.catch \{ !thread \}'
-        $line | Should -Match '!thread \}; g\\"'
+        # Round 48: the RET command dropped its `!thread`
+        # (the entry `!thread` already named the caller); the
+        # RET command is now echo + `? @rax` + `g` only.
+        $line | Should -Not -Match 'NTLOADKEY RET.*!thread'
+        $line | Should -Match '\? @rax \}; g\\"'
         $line | Should -Not -Match 'gu'
         $line | Should -Not -Match '/p '
         $line | Should -Match '; g"$'
@@ -9596,7 +9600,8 @@ Describe 'Round 46 seed (rerun 45) KD live one-shot return breakpoint for RegLoa
         $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
         ([regex]::Matches($line, '\\"').Count) | Should -Be 2
         # Round 47: `.catch` count 5 -> 8 (three path probes).
-        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
+        # Round 48: 8 -> 7 (the RET command dropped `!thread`).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 7
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
@@ -9623,7 +9628,7 @@ Describe 'Round 46 seed (rerun 45) KD live one-shot return breakpoint for RegLoa
             $entry[0] | Should -Match 'NTLOADKEY RET'
             $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
             $entry[0] | Should -Match 'kernelbase\+0xb704d "\.echo \*\*\* NTLOADKEY RET'
-            $entry[0] | Should -Match '\.echo \*\*\* NTLOADKEY RET \*\*\*; \.catch \{ \? @rax \}; \.catch \{ !thread \}; g"'
+            $entry[0] | Should -Match '\.echo \*\*\* NTLOADKEY RET \*\*\*; \.catch \{ \? @rax \}; g"'
             $entry[0] | Should -Match 'g" \}; \.catch \{ du'
             $entry[0] | Should -Not -Match '\\"'
             $entry[0] | Should -Not -Match 'gu'
@@ -9774,6 +9779,9 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Backslashes are doubled in the raw init line (round
         # 36: kd parses `bu "..."` with C-style escapes), so
         # the file carries `\\??\\X:` and `\\SystemRoot`.
+        # Round 48: SYSROOT is deleted, DOSDIR (`!object \??`)
+        # replaces it (r48-diag/mechanism-note.md §2), and the
+        # RET command dropped its `!thread`.
         Write-CleanKdInitScript -InitScriptPath $script:r47KdInit
         $init = Get-Content -LiteralPath $script:r47KdInit
         $init.Count | Should -Be 11
@@ -9781,10 +9789,11 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         $line | Should -Match 'bu nt!NtLoadKey'
         $line | Should -Match 'NTLOADKEY'
         $line | Should -Match 'NTLOADKEY XDRIVE'
-        $line | Should -Match 'NTLOADKEY SYSROOT'
+        $line | Should -Match 'NTLOADKEY DOSDIR'
+        $line | Should -Not -Match 'NTLOADKEY SYSROOT'
         $line | Should -Match 'NTLOADKEY TGTROOT'
         $line.Contains('!object \\??\\X:') | Should -BeTrue
-        $line.Contains('!object \\SystemRoot') | Should -BeTrue
+        $line.Contains('!object \\??') | Should -BeTrue
         $line | Should -Match 'poi\(@rcx\+0x08\)'
         $line | Should -Match '\.reload /user'
         $line | Should -Match 'bp /1 kernelbase\+0xb704d'
@@ -9795,8 +9804,8 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Order: the three probes before the reload, the reload
         # before the `bp`, the `bp` before the RET echo, the RET
         # echo before the `du` reads.
-        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY SYSROOT')
-        $line.IndexOf('NTLOADKEY SYSROOT') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DOSDIR')
+        $line.IndexOf('NTLOADKEY DOSDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
         $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
         $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
@@ -9804,9 +9813,10 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Exactly two escaped inner quotes (the RET command only);
         # the probes add no quotes.
         ([regex]::Matches($line, '\\"').Count) | Should -Be 2
-        # `.catch` count: bp 1 + RET reads 2 + path probes 3 +
-        # `du` reads 2 = 8.
-        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
+        # `.catch` count: bp 1 + RET read 1 + path probes 3 +
+        # `du` reads 2 = 7 (round 48: the RET command dropped
+        # its `!thread`).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 7
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
@@ -9814,10 +9824,11 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Round 47 (r47-diag/mechanism-note.md §3.1): the mock
         # converter models kd's C-style unescape, so the stored
         # entry line must carry the probes with SINGLE
-        # backslashes (`\??\X:`, `\SystemRoot`) -- the form the
+        # backslashes (`\??\X:`, `\??`) -- the form the
         # live debugger will execute. Doubled backslashes in the
         # stored line would mean the unescape model (or the
-        # source doubling) is wrong.
+        # source doubling) is wrong. Round 48: SYSROOT is
+        # deleted, DOSDIR (`!object \??`) replaces it.
         $init = Join-Path $script:r47Work 'kd-init.txt'
         Write-CleanKdInitScript -InitScriptPath $init
         $log = Join-Path $script:r47Work 'micpe-kd-r47ntloadkey.log'
@@ -9830,12 +9841,12 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
             $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
             $entry.Count | Should -Be 1
             $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
-            $entry[0] | Should -Match 'NTLOADKEY SYSROOT'
-            $entry[0] | Should -Match 'NTLOADKEY TGTROOT'
+            $entry[0] | Should -Match 'NTLOADKEY DOSDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY SYSROOT'
             $entry[0].Contains('!object \??\X:') | Should -BeTrue
-            $entry[0].Contains('!object \SystemRoot') | Should -BeTrue
+            $entry[0].Contains('!object \??') | Should -BeTrue
             $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
-            $entry[0].Contains('!object \\SystemRoot') | Should -BeFalse
+            $entry[0].Contains('!object \\??') | Should -BeFalse
             $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
             $entry[0] | Should -Match 'NTLOADKEY RET'
             $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
@@ -9901,5 +9912,374 @@ Evaluate expression: 203 = 00000000`000000cb
         $parsed.LastErrorValue | Should -Be 203
         $parsed.LastErrorSource | Should -Be 'ntterminate'
         $parsed.LsaErrorRecorded | Should -BeFalse
+    }
+}
+
+Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
+    BeforeAll {
+        # Same dot-source pattern as the round 44/46/47 blocks.
+        $script:r48Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r48-$(Get-Random)"
+        $script:r48Share = Join-Path $script:r48Dir 'share'
+        New-Item -ItemType Directory -Path $script:r48Share -Force | Out-Null
+        $script:r48Iso = Join-Path $script:r48Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r48Iso -Force | Out-Null
+        $script:r48Work = Join-Path $script:r48Dir 'work'
+        New-Item -ItemType Directory -Path $script:r48Work -Force | Out-Null
+        $script:r48Code = Join-Path $script:r48Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r48Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r48Iso -OvmfPath $script:r48Code -WorkDir $script:r48Work
+        $script:r48Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r48KdInit = Join-Path $script:r48Work 'kd-init.txt'
+        $script:r48MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r48Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R48MockKd {
+            # Same launcher as the round 44/46/47 blocks.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r48Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r48MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R48MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r48MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r48Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'entry line lists the DOS namespace directory instead of probing SystemRoot (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §0-§2): r47
+        # split the (a1) reading -- XDRIVE said `Object ??\X:
+        # not found` but SYSROOT said `Object SystemRoot not
+        # found` too, and the judgment table had no row for a
+        # missing SystemRoot. The new probe does not resolve
+        # any single symlink name: `!object \??` opens the DOS
+        # namespace directory itself and lists its contents, so
+        # X:'s presence or absence is read off the list instead
+        # of a name lookup. SYSROOT is deleted (it proved
+        # non-discriminating -- it reports not found in the same
+        # shape as XDRIVE, so it adds zero information and costs
+        # one probe slot). XDRIVE and TGTROOT stay. The RET
+        # command drops its `!thread` (the entry `!thread`
+        # already named the caller; r45/r46: all four RET hits'
+        # `!thread` matched their entry process) -- the ~20
+        # saved lines pay for the DOSDIR listing, so the entry
+        # command's total output is no larger than round 47's.
+        # The `bp /1` mechanism itself is untouched (same
+        # address, same `? @rax` read, same `/1` semantics).
+        Write-CleanKdInitScript -InitScriptPath $script:r48KdInit
+        $init = Get-Content -LiteralPath $script:r48KdInit
+        $init.Count | Should -Be 11
+        $line = $init[6]
+        $line | Should -Match 'bu nt!NtLoadKey'
+        $line | Should -Match 'NTLOADKEY'
+        $line | Should -Match 'NTLOADKEY XDRIVE'
+        $line | Should -Match 'NTLOADKEY DOSDIR'
+        $line | Should -Not -Match 'NTLOADKEY SYSROOT'
+        $line | Should -Not -Match 'SystemRoot'
+        $line | Should -Match 'NTLOADKEY TGTROOT'
+        $line.Contains('!object \\??\\X:') | Should -BeTrue
+        $line.Contains('!object \\??') | Should -BeTrue
+        $line | Should -Match 'poi\(@rcx\+0x08\)'
+        $line | Should -Match '\.reload /user'
+        $line | Should -Match 'bp /1 kernelbase\+0xb704d'
+        $line | Should -Match 'NTLOADKEY RET'
+        $line | Should -Match '\? @rax'
+        # RET command: echo + `? @rax` + `g` only -- no
+        # `!thread` (round 48 slimming, see above). The entry
+        # `!thread` is still there (one occurrence: the entry
+        # read, not the RET read).
+        ([regex]::Matches($line, '!thread').Count) | Should -Be 1
+        $line | Should -Not -Match 'NTLOADKEY RET.*!thread'
+        $line | Should -Not -Match 'gu'
+        $line | Should -Match '; g"$'
+        # Order: the three probes before the reload, the reload
+        # before the `bp`, the `bp` before the RET echo, the RET
+        # echo before the `du` reads.
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DOSDIR')
+        $line.IndexOf('NTLOADKEY DOSDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
+        $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
+        $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
+        # Exactly two escaped inner quotes (the RET command only);
+        # the probes add no quotes.
+        ([regex]::Matches($line, '\\"').Count) | Should -Be 2
+        # `.catch` count: bp 1 + RET read 1 + path probes 3 +
+        # `du` reads 2 = 7 (round 47 was 8: RET reads were 2).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 7
+        ($init -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'mock stores the DOSDIR probe with single backslashes and the slim RET (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §2.1): the mock
+        # converter models kd's C-style unescape, so the stored
+        # entry line must carry the probes with SINGLE
+        # backslashes (`\??\X:`, `\??`) -- the form the live
+        # debugger will execute -- and the stored RET command
+        # must carry no `!thread` (the slimming). Doubled
+        # backslashes in the stored line would mean the unescape
+        # model (or the source doubling) is wrong.
+        $init = Join-Path $script:r48Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r48Work 'micpe-kd-r48ntloadkey.log'
+        $proc = Start-R48MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
+            $entry.Count | Should -Be 1
+            $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
+            $entry[0] | Should -Match 'NTLOADKEY DOSDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY SYSROOT'
+            $entry[0].Contains('!object \??\X:') | Should -BeTrue
+            $entry[0].Contains('!object \??') | Should -BeTrue
+            $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
+            $entry[0].Contains('!object \\??') | Should -BeFalse
+            $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Match 'kernelbase\+0xb704d "\.echo \*\*\* NTLOADKEY RET'
+            $entry[0] | Should -Match '\.echo \*\*\* NTLOADKEY RET \*\*\*; \.catch \{ \? @rax \}; g"'
+            $entry[0] | Should -Not -Match 'NTLOADKEY RET.*!thread'
+            $entry[0] | Should -Not -Match '\\"'
+            $entry[0] | Should -Not -Match 'gu'
+            $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
+            $ret.Count | Should -Be 0
+        }
+        finally { Stop-R48MockKd -Proc $proc }
+    }
+
+    It 'DOSDIR listing does not break NTTERMINATE parsing (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §2.4): the new
+        # `*** NTLOADKEY DOSDIR ***` marker matches no parser
+        # branch, and the NTTERMINATE block scan breaks at any
+        # `***` marker -- so a DOSDIR listing (directory header
+        # + one line per entry, no `Evaluate expression:` /
+        # `Owning Process` / `Image:` lines) sitting between two
+        # NTTERMINATE blocks must leave both blocks intact. The
+        # fixture lists C: and D: but no X: -- the (a1) shape.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 16:43:25.322 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0228.022c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTLOADKEY ***
+THREAD ffffa304a4d8c080  Cid 0278.027c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         wininit.exe
+*** NTLOADKEY XDRIVE ***
+Object ??\X:  not found
+*** NTLOADKEY DOSDIR ***
+Object: ffffa304a4d90080  Type: (fffff8002eaf952f) Directory
+    ObjectHeader: ffffa304a4d90050
+    HandleCount: 1  PointerCount: 1
+    Directory Object: ffffa304a4d90100  Name: ??
+Object: ffffa304a4d90110  Type: (fffff8002eaf952f) SymbolicLink
+    Directory Object: ffffa304a4d90100  Name: C:
+Object: ffffa304a4d90120  Type: (fffff8002eaf952f) SymbolicLink
+    Directory Object: ffffa304a4d90100  Name: D:
+*** NTLOADKEY TGTROOT ***
+Evaluate expression: 184 = 00000000`000000b8
+*** NTLOADKEY RET ***
+Evaluate expression: 3221225530 = 00000000`c000003a
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4d8c080  Cid 0320.0324  Teb: 000000972f90b000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 203 = 00000000`000000cb
+'@
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 2
+        $parsed.NtTerminateBlocks[0].Process | Should -Be 'smss.exe'
+        $parsed.NtTerminateBlocks[0].ExitCode32 | Should -Be 0
+        $parsed.NtTerminateBlocks[1].Process | Should -Be 'lsass.exe'
+        $parsed.NtTerminateBlocks[1].ExitCode32 | Should -Be 3221225473
+        $parsed.NtTerminateBlocks[1].LastErrorValue | Should -Be 203
+        $parsed.LastErrorValue | Should -Be 203
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.LsaErrorRecorded | Should -BeFalse
+    }
+
+    It 'grace wait skips at once when the transport is already lost (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §5.1): r47's
+        # log truncated at the lsass NTLOADKEY entry and the
+        # 120 s wait that followed waited on a dead log. When
+        # kd.exe's transport-lost line is already in the log,
+        # the wait must return at once with one explicit skip
+        # line instead of burning the timeout -- and it must
+        # return fast (the stopwatch proves no waiting).
+        $log = Join-Path $script:r48Work 'evidence-transport-lost.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe',
+          '*** NTLOADKEY XDRIVE ***',
+          '... Retry sending the same data packet for 64 times.',
+          'The transport connection between host kernel debugger and target Windows seems lost.',
+          'please try resync with target, recycle the host debugger, or reboot the target Windows.') | Set-Content -LiteralPath $log
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $out = Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 10 -PollIntervalSec 1 6>&1
+        $sw.Stop()
+        $result = @($out | Where-Object { $_ -is [bool] })
+        $result.Count | Should -Be 1
+        $result[0] | Should -BeFalse
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 5
+        ($out -join "`n") | Should -Match 'KD evidence grace wait skipped: transport already lost in micpe-kd.log'
+        ($out -join "`n") | Should -Not -Match 'KD evidence grace wait: no lsass exit in micpe-kd.log yet'
+    }
+
+    It 'grace wait aborts mid-wait when the transport dies (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §5.1): the
+        # transport can also die DURING the wait -- each poll
+        # re-checks the log, so the wait returns false as soon
+        # as the lost line lands instead of burning the full
+        # timeout. Background job appends the lost line 2 s in
+        # (same pattern as the round 45 mid-wait test); the
+        # stopwatch proves the early return.
+        $log = Join-Path $script:r48Work 'evidence-transport-midwait.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $job = Start-Job -ScriptBlock { param($p) Start-Sleep -Seconds 2; Add-Content -LiteralPath $p -Value @('... Retry sending the same data packet for 64 times.', 'The transport connection between host kernel debugger and target Windows seems lost.') } -ArgumentList $log
+        try {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $out = Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 10 -PollIntervalSec 1 6>&1
+            $sw.Stop()
+            $result = @($out | Where-Object { $_ -is [bool] })
+            $result.Count | Should -Be 1
+            $result[0] | Should -BeFalse
+            $sw.Elapsed.TotalSeconds | Should -BeLessThan 8
+            ($out -join "`n") | Should -Match 'KD evidence grace wait aborted: transport lost during the wait'
+        }
+        finally {
+            $null = Wait-Job -Job $job -Timeout 10 -ErrorAction SilentlyContinue
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'grace wait still returns true when the lsass exit already landed despite a lost transport (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §5.1): the
+        # lsass exit and the shutdown hit win over the
+        # transport check -- evidence already in the log means
+        # the wait's job is done, so a log holding both the
+        # lsass exit AND the lost line returns true at once.
+        # (The return value is discarded by the caller, but
+        # the function's documented contract is "true as soon
+        # as the exit lands".)
+        $log = Join-Path $script:r48Work 'evidence-exit-then-lost.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffff8706f6f8c080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe',
+          'The transport connection between host kernel debugger and target Windows seems lost.') | Set-Content -LiteralPath $log
+        Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 | Should -BeTrue
+    }
+
+    It 'verdict names the lsass exit as not captured when the dead process is smss (round 48)' {
+        # Round 48 (r48-diag/mechanism-note.md §5.2): r47's
+        # verdict read smss/winlogon only because the
+        # transport died at the lsass NTLOADKEY entry and the
+        # lsass exit never reached the log. The evidence string
+        # must now say so explicitly whenever the dead process
+        # is not lsass and no NTTERMINATE block captured an
+        # lsass exit at all. The fixture mirrors r47: two
+        # smss NTTERMINATE hits (exit 0) and a final PROCESS
+        # EXIT block whose killer is winlogon.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 22:14:40.227 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0224.0228  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0274.0278  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** PROCESS EXIT ***
+THREAD ffffa304a4ccf080  Cid 0274.0278  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         winlogon.exe
+PROCESS ffffa304a4cce080
+    SessionId: 1  Cid: 0274    Peb: fe31486000  ParentCid: 01ac
+    Image: smss.exe
+'@
+        $parsed.DeadProcess | Should -Be 'smss.exe'
+        $parsed.DeadProcessKiller | Should -Be 'winlogon.exe'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Match 'dead process \(last exit before shutdown\): smss.exe'
+        $evidence | Should -Match 'terminated by winlogon.exe'
+        $evidence | Should -Match 'lsass exit not captured in kd.log'
+    }
+
+    It 'verdict does not add the lsass annotation when lsass is the dead process (round 48)' {
+        # The r45/r46 shape: the last NTTERMINATE block is an
+        # lsass self-termination, so the dead process is
+        # lsass.exe and there is nothing to annotate.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 16:43:25.322 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0228.022c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4d8c080  Cid 0320.0324  Teb: 000000972f90b000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 203 = 00000000`000000cb
+'@
+        $parsed.DeadProcess | Should -Be 'lsass.exe'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Match 'dead process \(last exit before shutdown\): lsass.exe'
+        $evidence | Should -Not -Match 'lsass exit not captured'
+    }
+
+    It 'verdict annotation stays out when nothing was recorded (round 48)' {
+        $parsed = ConvertFrom-CleanKdLog -Content 'Connected to Windows 10 22621 x64 target at (Sat Nov 28 19:47:11.855 2026 (UTC + 0:00)), ptr64 TRUE' -Transport 'kdnet'
+        $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
+        $evidence | Should -Be ''
     }
 }

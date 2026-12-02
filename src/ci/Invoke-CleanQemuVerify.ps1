@@ -2283,6 +2283,25 @@ function Write-CleanKdInitScript {
         # KernelBase helper builds TargetKey with RootDirectory
         # = the real HKLM handle (disassembly of r162's
         # KernelBase.dll).
+        # Round 48: the SYSROOT probe is deleted and replaced
+        # by a DOSDIR probe (r48-diag/mechanism-note.md §2).
+        # r47 split the (a1) reading: XDRIVE said `Object ??\X:
+        # not found` but SYSROOT said `Object SystemRoot not
+        # found` too, and the judgment table had no row for a
+        # missing SystemRoot -- so it is unknown whether X: is
+        # really absent or `!object` cannot see symlinks at
+        # this point. `!object \??` does not resolve any single
+        # symlink name: it opens the DOS namespace directory
+        # itself and lists its contents, so X:'s presence is
+        # read off the list. SYSROOT proved non-discriminating
+        # (same "not found" shape as XDRIVE) and is deleted
+        # rather than kept as a second non-answer. The RET
+        # command drops its `!thread` (the entry `!thread`
+        # already named the caller; r45/r46: all four RET hits'
+        # `!thread` matched their entry process) -- the ~20
+        # saved lines pay for the DOSDIR listing, so the entry
+        # command's total output is no larger than round 47's.
+        # The `bp /1` mechanism itself is untouched.
         # The register map is corrected (r42, live-confirmed in
         # r43): NtLoadKey takes only two POBJECT_ATTRIBUTES
         # (TargetKey in rcx, SourceFile in rdx); r40's `du
@@ -2309,7 +2328,7 @@ function Write-CleanKdInitScript {
         # relative `bu` on a user-mode DLL as the sole RET
         # source -- round 46 reads the return with a live `bp`
         # instead.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .echo *** NTLOADKEY SYSROOT ***; .catch { !object \\SystemRoot }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; .catch { !thread }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .echo *** NTLOADKEY DOSDIR ***; .catch { !object \\?? }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -4820,6 +4839,23 @@ function Get-CleanKdVerdictEvidence {
             $evidence += ('; terminated by {0}' -f $KdShutdown.DeadProcessKiller)
         }
     }
+    # Round 48: when the dead process is NOT lsass and no
+    # NTTERMINATE block captured an lsass exit at all, say so
+    # explicitly -- the round 47 verdict read smss/winlogon
+    # only because the transport died at the lsass NTLOADKEY
+    # entry and the lsass exit never reached the log; without
+    # this line a reader can mistake the smss label for the
+    # failure point moving. The annotation is factual (no
+    # lsass block in the log), not a claim that lsass died,
+    # and it does not change the dead-process rule (round 38).
+    if ($KdShutdown.DeadProcess -and $KdShutdown.DeadProcess -ne 'lsass.exe') {
+        $ntBlocks = $KdShutdown.NtTerminateBlocks
+        if ($null -eq $ntBlocks) { $ntBlocks = @() }
+        $lsassBlocks = @($ntBlocks | Where-Object { $_.Process -eq 'lsass.exe' })
+        if ($lsassBlocks.Count -eq 0) {
+            $evidence += '; lsass exit not captured in kd.log'
+        }
+    }
     # Round 29: name the last error the exiting thread
     # carried, when the NtTerminateProcess / PspExitProcess
     # read actually produced a non-zero value (0 means
@@ -4979,6 +5015,35 @@ function Wait-CleanKdShutdown {
     }
 }
 
+function Test-CleanKdTransportLost {
+    # Round 48: true when the KD log shows the debugger transport
+    # died -- kd.exe writes 'The transport connection between
+    # host kernel debugger and target Windows seems lost.' into
+    # the log when the connection drops (round 43/45/46/47: the
+    # line appears in every observed transport loss). After it,
+    # the log will never gain new evidence, so a grace wait
+    # polling it is waiting on a dead log (round 47: the log
+    # truncated at the lsass NTLOADKEY entry and the 120 s wait
+    # that followed ran the full timeout for nothing). Pure
+    # predicate on the log file; never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $KdLogPath
+    )
+    if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
+    try {
+        $lines = Get-Content -LiteralPath $KdLogPath -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+    foreach ($line in $lines) {
+        if ($line -match 'The transport connection between host kernel debugger and target Windows seems lost') { return $true }
+    }
+    return $false
+}
+
 function Wait-CleanKdLsassExit {
     # Round 45: after the screenshot loop, give the guest a grace
     # period to reach the lsass exit when the KD log does not have
@@ -5016,6 +5081,28 @@ function Wait-CleanKdLsassExit {
         [System.Diagnostics.Process] $QemuProcess
     )
     if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
+    # Round 48: the lsass exit / shutdown hit win over the
+    # transport check -- evidence already in the log means the
+    # wait's job is done. Only when neither landed does a dead
+    # transport mean "skip the wait": no new evidence will ever
+    # arrive (round 47: the log truncated at the lsass
+    # NTLOADKEY entry and the 120 s wait that followed ran the
+    # full timeout for nothing).
+    if (Test-CleanKdLsassExited -KdLogPath $KdLogPath) { return $true }
+    $shutdownLanded = $false
+    try {
+        foreach ($line in (Get-Content -LiteralPath $KdLogPath -ErrorAction Stop)) {
+            if ($line -match '^\s*\*\*\* (NTSHUTDOWNSYSTEM|HALPPOWERWRITERESETCOMMAND) HIT \*\*\*\s*$') { $shutdownLanded = $true; break }
+        }
+    }
+    catch {
+        return $false
+    }
+    if ($shutdownLanded) { return $true }
+    if (Test-CleanKdTransportLost -KdLogPath $KdLogPath) {
+        Write-Host 'KD evidence grace wait skipped: transport already lost in micpe-kd.log (no new evidence will arrive)'
+        return $false
+    }
     $deadline = (Get-Date) + [TimeSpan]::FromSeconds($TimeoutSec)
     $waitLogged = $false
     while ($true) {
@@ -5030,6 +5117,15 @@ function Wait-CleanKdLsassExit {
             return $false
         }
         if ($hit) { return $true }
+        # Round 48: the transport can die DURING the wait --
+        # each poll re-checks, so the wait returns at once
+        # instead of burning the timeout. The exit/hit checks
+        # above run first: evidence already in the log still
+        # wins over the transport check.
+        if (Test-CleanKdTransportLost -KdLogPath $KdLogPath) {
+            Write-Host 'KD evidence grace wait aborted: transport lost during the wait (no new evidence will arrive)'
+            return $false
+        }
         if ($null -ne $QemuProcess -and $QemuProcess.HasExited) { return $false }
         if ((Get-Date) -ge $deadline) { return $false }
         # Round 33: one explicit line when the wait is actually
