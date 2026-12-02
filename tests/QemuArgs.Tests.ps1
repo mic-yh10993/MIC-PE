@@ -3103,8 +3103,15 @@ Describe 'Round 32 bare-name pipe, QEMU stderr capture, KD pipe wait' {
         # without -d flags) and Start-Process never redirected the
         # process streams.
         $verify = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\src\ci\Invoke-CleanQemuVerify.ps1') -Raw
-        $verify.Contains('-RedirectStandardOutput $qemuStdoutLog') | Should -BeTrue
-        $verify.Contains('-RedirectStandardError $qemuStderrLog') | Should -BeTrue
+        # Round 50: the Start-Process call moved into
+        # Start-CleanQemuProcess, so the redirect now names the
+        # function's parameters ($StdoutLogPath / $StderrLogPath)
+        # and the main flow passes the same two files into it --
+        # the redirect itself is unchanged, only the call site.
+        $verify.Contains('-RedirectStandardOutput $StdoutLogPath') | Should -BeTrue
+        $verify.Contains('-RedirectStandardError $StderrLogPath') | Should -BeTrue
+        $verify.Contains('-StdoutLogPath $qemuStdoutLog') | Should -BeTrue
+        $verify.Contains('-StderrLogPath $qemuStderrLog') | Should -BeTrue
         $verify.Contains("Join-Path `$WorkDir 'micpe-qemu-stderr.log'") | Should -BeTrue
         # The boot-wait check throws loud with the exit code and the
         # stderr path instead of hammering a dead monitor.
@@ -9811,10 +9818,13 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Order: the four probes before the reload, the reload
         # before the `bp`, the `bp` before the RET echo, the RET
         # echo before the `du` reads.
-        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVMAP')
+        # Round 50: probes reordered (DEVMAP first, XDRIVE last)
+        # -- r50-diag/mechanism-note.md §2; the probe set is
+        # unchanged, only the order moved.
         $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
         $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
-        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('NTLOADKEY XDRIVE')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('.reload /user')
         $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
         $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
@@ -10052,10 +10062,13 @@ Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
         # Order: the four probes before the reload, the reload
         # before the `bp`, the `bp` before the RET echo, the RET
         # echo before the `du` reads.
-        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVMAP')
+        # Round 50: probes reordered (DEVMAP first, XDRIVE last)
+        # -- r50-diag/mechanism-note.md §2; the probe set is
+        # unchanged, only the order moved.
         $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
         $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
-        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('NTLOADKEY XDRIVE')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('.reload /user')
         $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
         $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
@@ -10443,10 +10456,13 @@ Describe 'Round 49 seed (rerun 48) DeviceMap drive-letter probe for (a1)' {
         # Order: the four probes before the reload, the reload
         # before the `bp`, the `bp` before the RET echo, the RET
         # echo before the `du` reads.
-        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVMAP')
+        # Round 50: probes reordered (DEVMAP first, XDRIVE last)
+        # -- r50-diag/mechanism-note.md §2; the probe set is
+        # unchanged, only the order moved.
         $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
         $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
-        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('NTLOADKEY XDRIVE')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('.reload /user')
         $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
         $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
@@ -10528,14 +10544,14 @@ Evaluate expression: 0 = 00000000`00000000
 *** NTLOADKEY ***
 THREAD ffffa304a4d8c080  Cid 0278.027c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
 Owning Process            ffffa304a4d90080       Image:         wininit.exe
-*** NTLOADKEY XDRIVE ***
-Object ??\X:  not found
 *** NTLOADKEY DEVMAP ***
    +0x100 DriveMap       : 0x800000
 *** NTLOADKEY DEVDIR ***
    +0x000 DosDevicesDirectory : 0xffff980e8fc07210
 *** NTLOADKEY TGTROOT ***
 Evaluate expression: 184 = 00000000`000000b8
+*** NTLOADKEY XDRIVE ***
+Object ??\X:  not found
 *** NTLOADKEY RET ***
 Evaluate expression: 3221225530 = 00000000`c000003a
 *** NTTERMINATE HIT ***
@@ -10668,5 +10684,519 @@ Evaluate expression: 203 = 00000000`000000cb
           '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
         (Get-Item -LiteralPath $log).LastWriteTime = (Get-Date).AddSeconds(-120)
         Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 -StaleAfterSec 1 | Should -BeTrue
+    }
+}
+
+Describe 'Round 50 seed (rerun 49) probe reorder for the transport death + control serial-port retry' {
+    BeforeAll {
+        # Same dot-source pattern as the round 44/46/47/48/49 blocks.
+        $script:r50Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r50-$(Get-Random)"
+        $script:r50Share = Join-Path $script:r50Dir 'share'
+        New-Item -ItemType Directory -Path $script:r50Share -Force | Out-Null
+        $script:r50Iso = Join-Path $script:r50Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r50Iso -Force | Out-Null
+        $script:r50Work = Join-Path $script:r50Dir 'work'
+        New-Item -ItemType Directory -Path $script:r50Work -Force | Out-Null
+
+        # Round 23 pattern: loopback TCP from PowerShell is blocked in
+        # this sandbox (the connect "succeeds" but AcceptTcpClient
+        # never returns -- sandbox other_tcp policy), so a test that
+        # needs a live monitor handshake must skip here and run on
+        # the CI Windows runner. The probe is the round 23 one.
+        function Test-CleanLoopbackTcp {
+            $port = 45200 + (Get-Random -Maximum 2000)
+            $listener = $null
+            $client = $null
+            $serverSide = $null
+            try {
+                $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+                $listener.Start()
+                $acceptTask = $listener.AcceptTcpClientAsync()
+                $client = [System.Net.Sockets.TcpClient]::new()
+                try { $client.Connect('127.0.0.1', $port) } catch { return $false }
+                if (-not $acceptTask.Wait(2000)) { return $false }
+                $serverSide = $acceptTask.Result
+                $writer = [System.IO.StreamWriter]::new($serverSide.GetStream())
+                $writer.AutoFlush = $true
+                $writer.Write('ping')
+                $client.GetStream().ReadTimeout = 2000
+                $buf = [byte[]]::new(16)
+                $n = $client.GetStream().Read($buf, 0, $buf.Length)
+                if ($n -le 0) { return $false }
+                return ([System.Text.Encoding]::ASCII.GetString($buf, 0, $n) -eq 'ping')
+            }
+            catch {
+                return $false
+            }
+            finally {
+                if ($serverSide) { $serverSide.Dispose() }
+                if ($client) { $client.Dispose() }
+                if ($listener) { $listener.Stop() }
+            }
+        }
+        $script:r50Code = Join-Path $script:r50Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r50Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r50Iso -OvmfPath $script:r50Code -WorkDir $script:r50Work
+        $script:r50Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r50KdInit = Join-Path $script:r50Work 'kd-init.txt'
+        $script:r50MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r50Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R50MockKd {
+            # Same launcher as the round 44/46/47/48/49 blocks.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r50Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r50MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R50MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+
+        function Get-R50FreeTcpPort {
+            # A free loopback TCP port for the fake monitor / serial
+            # pre-flight (same port-0 pattern as the round 43 UDP test).
+            $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $probe.Start()
+            try { return $probe.LocalEndpoint.Port }
+            finally { try { $probe.Stop() } catch {} }
+        }
+
+        function New-R50FakeQemu {
+            # Fake QEMU (a pwsh script, so it runs on Linux and on the
+            # Windows runner alike): counts its invocations in the
+            # marker file. 'die-bind' dies at once with the exact
+            # r49 serial bind failure on stderr; 'die-other' dies at
+            # once with a non-port error; 'die-bind-then-serve' dies
+            # on the first invocation and serves the monitor on the
+            # next ones (TcpListener on the monitor port: reads one
+            # command line, answers 'VM status: running' + the
+            # '(qemu)' prompt, and holds the connection open past
+            # the client's read timeout so the trailing WriteLine
+            # succeeds -- the real monitor never closes the
+            # connection after answering).
+            $fake = Join-Path $script:r50Work 'fake-qemu.ps1'
+            [System.IO.File]::WriteAllText($fake, @'
+param([string] $MarkerPath, [string] $MonitorPort, [string] $Mode = 'die-bind-then-serve')
+Add-Content -LiteralPath $MarkerPath -Value 'invocation'
+$invocations = @(Get-Content -LiteralPath $MarkerPath).Count
+if ($Mode -eq 'die-other') {
+    [Console]::Error.WriteLine('qemu-system-x86_64.exe: could not load PC BIOS: bios-256k.bin not found')
+    exit 1
+}
+if ($Mode -eq 'die-bind' -or ($Mode -eq 'die-bind-then-serve' -and $invocations -eq 1)) {
+    [Console]::Error.WriteLine('qemu-system-x86_64.exe: -serial tcp:127.0.0.1:50001,server,nowait: Failed to bind socket: Input/output error')
+    [Console]::Error.WriteLine("qemu-system-x86_64.exe: -serial tcp:127.0.0.1:50001,server,nowait: could not connect serial device to character backend 'tcp:127.0.0.1:50001,server,nowait'")
+    exit 1
+}
+$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, [int]$MonitorPort)
+$listener.Start()
+try {
+    while ($true) {
+        $client = $listener.AcceptTcpClient()
+        try {
+            $stream = $client.GetStream()
+            $reader = [System.IO.StreamReader]::new($stream)
+            $writer = [System.IO.StreamWriter]::new($stream)
+            $writer.AutoFlush = $true
+            $null = $reader.ReadLine()
+            $writer.WriteLine('VM status: running')
+            $writer.WriteLine('(qemu)')
+            Start-Sleep -Seconds 5
+        }
+        catch {}
+        finally { try { $client.Close() } catch {} }
+    }
+}
+finally { try { $listener.Stop() } catch {} }
+'@)
+            return $fake
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r50MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r50Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'entry line reorders the probes: DeviceMap first, XDRIVE last (round 50)' {
+        # Round 50 (r50-diag/mechanism-note.md §2): r49 died in the
+        # FIRST probe (wininit XDRIVE), so the (a1) answer -- the
+        # DeviceMap reads -- sat behind the suspected killer and
+        # never printed. The probe SET is unchanged (same four
+        # probes, same output volume, same .catch count): only the
+        # ORDER changes, so the experiment isolates the command,
+        # not the volume. DEVMAP+DEVDIR move to first place (right
+        # after `!thread`), TGTROOT stays third, XDRIVE moves to
+        # last among the probes (after TGTROOT, before
+        # `.reload /user`). XDRIVE is NOT deleted this round:
+        # deleting it would conflate "removed `!object`" with
+        # "shortened the command" and destroy the attribution --
+        # if the death follows `!object` to its new last place,
+        # that is the evidence; if it follows the first position
+        # instead, `!object` is exonerated. Probe splitting
+        # (`.if` / dual breakpoint) is NOT done this round: `.if`
+        # cannot be validated locally (MockKd never executes
+        # breakpoint command strings) and the reorder already
+        # banks the (a1) answer before the suspected killer runs
+        # (r49 §5.2 reasons still hold).
+        Write-CleanKdInitScript -InitScriptPath $script:r50KdInit
+        $init = Get-Content -LiteralPath $script:r50KdInit
+        $init.Count | Should -Be 11
+        $line = $init[6]
+        $line | Should -Match 'bu nt!NtLoadKey'
+        $line | Should -Match 'NTLOADKEY'
+        $line | Should -Match 'NTLOADKEY XDRIVE'
+        $line | Should -Match 'NTLOADKEY DEVMAP'
+        $line | Should -Match 'NTLOADKEY DEVDIR'
+        $line | Should -Not -Match 'NTLOADKEY DOSDIR'
+        $line | Should -Not -Match 'NTLOADKEY SYSROOT'
+        $line | Should -Match 'NTLOADKEY TGTROOT'
+        $line.Contains('!object \\??\\X:') | Should -BeTrue
+        $line.Contains('!object \\?? }') | Should -BeFalse
+        $line | Should -Match 'dt nt!_DEVICE_MAP'
+        $line | Should -Match 'poi\(@\$proc\+0x588\)'
+        $line | Should -Match '0xfffffffffffffff0'
+        $line | Should -Match 'DriveMap'
+        $line | Should -Match 'DosDevicesDirectory'
+        $line | Should -Match 'poi\(@rcx\+0x08\)'
+        $line | Should -Match '\.reload /user'
+        $line | Should -Match 'bp /1 kernelbase\+0xb704d'
+        $line | Should -Match 'NTLOADKEY RET'
+        $line | Should -Match '\? @rax'
+        # RET command: echo + `? @rax` + `g` only -- no
+        # `!thread` (round 48 slimming, kept). The entry
+        # `!thread` is still there (one occurrence: the entry
+        # read, not the RET read).
+        ([regex]::Matches($line, '!thread').Count) | Should -Be 1
+        $line | Should -Not -Match 'NTLOADKEY RET.*!thread'
+        $line | Should -Not -Match 'gu'
+        $line | Should -Match '; g\"$'
+        # Order: DEVMAP first, DEVDIR second, TGTROOT third,
+        # XDRIVE last among the probes, then the reload, the
+        # `bp`, the RET echo, the `du` reads.
+        $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
+        $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('NTLOADKEY XDRIVE')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
+        $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
+        $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
+        # Exactly two escaped inner quotes (the RET command only);
+        # the probes add no quotes.
+        ([regex]::Matches($line, '\\"').Count) | Should -Be 2
+        # `.catch` count: bp 1 + RET read 1 + path probes 4 +
+        # `du` reads 2 = 8 (unchanged from round 49: same probe
+        # set, only reordered).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
+        ($init -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'mock stores the reordered probes verbatim (round 50)' {
+        # Round 50: the mock converter models kd's C-style
+        # unescape, so the stored entry line must carry the
+        # probes in the new order (DEVMAP, DEVDIR, TGTROOT,
+        # XDRIVE) with single backslashes -- the form the live
+        # debugger will execute.
+        $init = Join-Path $script:r50Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r50Work 'micpe-kd-r50ntloadkey.log'
+        $proc = Start-R50MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
+            $entry.Count | Should -Be 1
+            $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
+            $entry[0] | Should -Match 'NTLOADKEY DEVMAP'
+            $entry[0] | Should -Match 'NTLOADKEY DEVDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY DOSDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY SYSROOT'
+            $entry[0].Contains('!object \??\X:') | Should -BeTrue
+            $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
+            $entry[0] | Should -Match 'dt nt!_DEVICE_MAP'
+            $entry[0] | Should -Match 'poi\(@\$proc\+0x588\)'
+            $entry[0] | Should -Match '0xfffffffffffffff0'
+            $entry[0] | Should -Match 'DriveMap'
+            $entry[0] | Should -Match 'DosDevicesDirectory'
+            $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Not -Match '\\"'
+            $entry[0] | Should -Not -Match 'gu'
+            $entry[0].IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $entry[0].IndexOf('NTLOADKEY DEVDIR')
+            $entry[0].IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $entry[0].IndexOf('NTLOADKEY TGTROOT')
+            $entry[0].IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $entry[0].IndexOf('NTLOADKEY XDRIVE')
+            $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
+            $ret.Count | Should -Be 0
+        }
+        finally { Stop-R50MockKd -Proc $proc }
+    }
+
+    It 'reordered probe markers do not break NTTERMINATE parsing (round 50)' {
+        # Round 50 (r50-diag/mechanism-note.md §2.2): the probe
+        # markers are the same four, in the new order (DEVMAP,
+        # DEVDIR, TGTROOT, XDRIVE), and the XDRIVE block here
+        # carries the FOUND shape (a SymbolicLink object block,
+        # the (a1)-收回 shape: DriveMap 0x800000 + X: found).
+        # The NTTERMINATE block scan breaks at any `***` marker,
+        # so the reordered probe block sitting between two
+        # NTTERMINATE blocks must leave both blocks intact, and
+        # the TGTROOT `Evaluate expression:` line must not leak
+        # into either block or into an LSAERR record.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 16:43:25.322 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0228.022c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTLOADKEY ***
+THREAD ffffa304a4d8c080  Cid 0278.027c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         wininit.exe
+*** NTLOADKEY DEVMAP ***
+   +0x100 DriveMap       : 0x800000
+*** NTLOADKEY DEVDIR ***
+   +0x000 DosDevicesDirectory : 0xffff980e8fc07210
+*** NTLOADKEY TGTROOT ***
+Evaluate expression: 184 = 00000000`000000b8
+*** NTLOADKEY XDRIVE ***
+Object: ffffa304a4d90080  Type: (fffff8002eaf952f) SymbolicLink
+    ObjectHeader: ffffa304a4d90050
+    HandleCount: 1  PointerCount: 1
+    Directory Object: ffffa304a4d90100  Name: X:
+*** NTLOADKEY RET ***
+Evaluate expression: 3221225530 = 00000000`c000003a
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4d8c080  Cid 0320.0324  Teb: 000000972f90b000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 203 = 00000000`000000cb
+'@
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 2
+        $parsed.NtTerminateBlocks[0].Process | Should -Be 'smss.exe'
+        $parsed.NtTerminateBlocks[0].ExitCode32 | Should -Be 0
+        $parsed.NtTerminateBlocks[1].Process | Should -Be 'lsass.exe'
+        $parsed.NtTerminateBlocks[1].ExitCode32 | Should -Be 3221225473
+        $parsed.NtTerminateBlocks[1].LastErrorValue | Should -Be 203
+        $parsed.LastErrorValue | Should -Be 203
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.LsaErrorRecorded | Should -BeFalse
+    }
+
+    It 'Test-CleanTcpPortFree reports a free port, a held port, and a released port (round 50)' {
+        # Real bind test, not a weak check: hold a port with a
+        # TcpListener on 127.0.0.1 and the helper must say busy;
+        # release it and the helper must say free. This is the
+        # exact probe the QEMU serial pre-flight runs before
+        # QEMU binds tcp:127.0.0.1:50001.
+        $port = Get-R50FreeTcpPort
+        Test-CleanTcpPortFree -Port $port | Should -BeTrue
+        $holder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $port)
+        $holder.Start()
+        try {
+            Test-CleanTcpPortFree -Port $port | Should -BeFalse
+        }
+        finally { try { $holder.Stop() } catch {} }
+        Test-CleanTcpPortFree -Port $port | Should -BeTrue
+    }
+
+    It 'Test-CleanTcpPortFree detects a listener on all interfaces on the same port (round 50)' {
+        # QEMU binds 127.0.0.1:50001; a listener on 0.0.0.0
+        # reserves that address too, so the probe must catch it
+        # -- a probe that only saw 127.0.0.1 listeners would be
+        # useless against a wildcard holder.
+        $port = Get-R50FreeTcpPort
+        $holder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $port)
+        $holder.Start()
+        try {
+            Test-CleanTcpPortFree -Port $port | Should -BeFalse
+        }
+        finally { try { $holder.Stop() } catch {} }
+        Test-CleanTcpPortFree -Port $port | Should -BeTrue
+    }
+
+    It 'Write-CleanTcpPortOccupant never throws when the lookup is unavailable (round 50)' {
+        # Best-effort diagnostic only: on a host without
+        # Get-NetTCPConnection (this Linux host) it logs one
+        # "unavailable" line and returns; it must never throw
+        # and never change the start flow.
+        { Write-CleanTcpPortOccupant -Port (Get-R50FreeTcpPort) } | Should -Not -Throw
+    }
+
+    It 'Start-CleanQemuProcess retries a QEMU that dies on a serial bind failure and succeeds on the second start (round 50)' {
+        if (-not (Test-CleanLoopbackTcp)) {
+            Set-ItResult -Skipped -Because 'loopback TCP from PowerShell is blocked in this environment (sandbox other_tcp policy); this test runs on the CI Windows runner'
+        }
+        # The r49 control failure, replayed: first start dies at
+        # once with 'Failed to bind socket', second start serves
+        # the monitor. Three attempts, no wait, so the second
+        # start is reached immediately.
+        $fake = New-R50FakeQemu
+        $marker = Join-Path $script:r50Work 'fake-qemu-retry.marker'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+        $monitorPort = Get-R50FreeTcpPort
+        $outLog = Join-Path $script:r50Work 'fake-qemu-retry.out'
+        $errLog = Join-Path $script:r50Work 'fake-qemu-retry.err'
+        $argString = '-NoProfile -File "{0}" -MarkerPath "{1}" -MonitorPort {2} -Mode die-bind-then-serve' -f $fake, $marker, $monitorPort
+        $proc = Start-CleanQemuProcess -QemuPath $script:r50Pwsh -ArgumentList $argString -MonitorPort "$monitorPort" -StdoutLogPath $outLog -StderrLogPath $errLog -KdTransport 'kdnet' -KdPort '50002' -StartAttempts 3 -StartRetryWaitSec 0 -MonitorWaitSec 30 -MonitorPollSec 1
+        try {
+            $proc | Should -Not -BeNullOrEmpty
+            $proc.HasExited | Should -BeFalse
+            @(Get-Content -LiteralPath $marker).Count | Should -Be 2
+        }
+        finally { if ($null -ne $proc) { $script:r50MockProcs.Add($proc) } }
+    }
+
+    It 'Start-CleanQemuProcess throws after the attempts run out when QEMU always dies on a bind failure (round 50)' {
+        # Same fake, always dying: three attempts, then the throw
+        # carries the real reason (exit code + the stderr file
+        # where the bind error lives).
+        $fake = New-R50FakeQemu
+        $marker = Join-Path $script:r50Work 'fake-qemu-exhausted.marker'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+        $monitorPort = Get-R50FreeTcpPort
+        $outLog = Join-Path $script:r50Work 'fake-qemu-exhausted.out'
+        $errLog = Join-Path $script:r50Work 'fake-qemu-exhausted.err'
+        $argString = '-NoProfile -File "{0}" -MarkerPath "{1}" -MonitorPort {2} -Mode die-bind' -f $fake, $marker, $monitorPort
+        { Start-CleanQemuProcess -QemuPath $script:r50Pwsh -ArgumentList $argString -MonitorPort "$monitorPort" -StdoutLogPath $outLog -StderrLogPath $errLog -KdTransport 'kdnet' -KdPort '50002' -StartAttempts 3 -StartRetryWaitSec 0 -MonitorWaitSec 5 -MonitorPollSec 1 } | Should -Throw -ExpectedMessage '*QEMU exited early*'
+        @(Get-Content -LiteralPath $marker).Count | Should -Be 3
+    }
+
+    It 'Start-CleanQemuProcess does not retry a QEMU that dies on a non-port error (round 50)' {
+        # Pin the round 43 rule for the QEMU start: only a port
+        # conflict retries. Any other immediate exit throws at
+        # once, after exactly one start.
+        $fake = New-R50FakeQemu
+        $marker = Join-Path $script:r50Work 'fake-qemu-other.marker'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+        $monitorPort = Get-R50FreeTcpPort
+        $outLog = Join-Path $script:r50Work 'fake-qemu-other.out'
+        $errLog = Join-Path $script:r50Work 'fake-qemu-other.err'
+        $argString = '-NoProfile -File "{0}" -MarkerPath "{1}" -MonitorPort {2} -Mode die-other' -f $fake, $marker, $monitorPort
+        { Start-CleanQemuProcess -QemuPath $script:r50Pwsh -ArgumentList $argString -MonitorPort "$monitorPort" -StdoutLogPath $outLog -StderrLogPath $errLog -KdTransport 'kdnet' -KdPort '50002' -StartAttempts 3 -StartRetryWaitSec 0 -MonitorWaitSec 5 -MonitorPollSec 1 } | Should -Throw -ExpectedMessage '*QEMU exited early*'
+        @(Get-Content -LiteralPath $marker).Count | Should -Be 1
+    }
+
+    It 'Start-CleanQemuProcess throws on a persistently busy serial TCP port before starting QEMU (round 50)' {
+        # The pre-flight, not the bind: hold the serial port with
+        # a listener and the start must refuse with the port
+        # reason instead of launching QEMU into a certain
+        # immediate failure. One attempt only, so the throw is
+        # immediate and the fake is never invoked.
+        $serialPort = Get-R50FreeTcpPort
+        $holder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $serialPort)
+        $holder.Start()
+        try {
+            $fake = New-R50FakeQemu
+            $marker = Join-Path $script:r50Work 'fake-qemu-busy.marker'
+            if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+            $monitorPort = Get-R50FreeTcpPort
+            $outLog = Join-Path $script:r50Work 'fake-qemu-busy.out'
+            $errLog = Join-Path $script:r50Work 'fake-qemu-busy.err'
+            $argString = '-NoProfile -File "{0}" -MarkerPath "{1}" -MonitorPort {2} -Mode serve' -f $fake, $marker, $monitorPort
+            { Start-CleanQemuProcess -QemuPath $script:r50Pwsh -ArgumentList $argString -MonitorPort "$monitorPort" -StdoutLogPath $outLog -StderrLogPath $errLog -KdTransport 'serial' -KdPort "$serialPort" -StartAttempts 1 -StartRetryWaitSec 0 -MonitorWaitSec 5 -MonitorPollSec 1 } | Should -Throw -ExpectedMessage '*TCP port*is in use*'
+            (Test-Path -LiteralPath $marker) | Should -BeFalse
+        }
+        finally { try { $holder.Stop() } catch {} }
+    }
+
+    It 'Start-CleanQemuProcess logs the free serial pre-flight and starts on the first attempt (round 50)' {
+        if (-not (Test-CleanLoopbackTcp)) {
+            Set-ItResult -Skipped -Because 'loopback TCP from PowerShell is blocked in this environment (sandbox other_tcp policy); this test runs on the CI Windows runner'
+        }
+        # The free path logs too (round 44 lesson for the UDP
+        # pre-flight): a free pre-flight must leave a log line
+        # proving the check ran, not just "QEMU started".
+        $fake = New-R50FakeQemu
+        $marker = Join-Path $script:r50Work 'fake-qemu-free.marker'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+        $monitorPort = Get-R50FreeTcpPort
+        $serialPort = Get-R50FreeTcpPort
+        $outLog = Join-Path $script:r50Work 'fake-qemu-free.out'
+        $errLog = Join-Path $script:r50Work 'fake-qemu-free.err'
+        $argString = '-NoProfile -File "{0}" -MarkerPath "{1}" -MonitorPort {2} -Mode serve' -f $fake, $marker, $monitorPort
+        $out = Start-CleanQemuProcess -QemuPath $script:r50Pwsh -ArgumentList $argString -MonitorPort "$monitorPort" -StdoutLogPath $outLog -StderrLogPath $errLog -KdTransport 'serial' -KdPort "$serialPort" -StartAttempts 1 -StartRetryWaitSec 0 -MonitorWaitSec 30 -MonitorPollSec 1 6>&1
+        $proc = @($out | Where-Object { $_ -is [System.Diagnostics.Process] }) | Select-Object -First 1
+        try {
+            $proc | Should -Not -BeNullOrEmpty
+            $proc.HasExited | Should -BeFalse
+            @(Get-Content -LiteralPath $marker).Count | Should -Be 1
+            (($out | ForEach-Object { "$_" }) -join "`n") | Should -Match 'is free \(pre-flight check passed'
+        }
+        finally { if ($null -ne $proc) { $script:r50MockProcs.Add($proc) } }
+    }
+
+    It 'the main flow starts QEMU through Start-CleanQemuProcess and the finally block guards a null QEMU (round 50)' {
+        # Source-text wiring: the launch section must not start
+        # QEMU with a bare Start-Process any more (the retry loop
+        # lives in the function), and the finally block must not
+        # dereference $qemu when the start itself failed (StrictMode
+        # would throw on an unassigned variable, masking the real
+        # error -- the start stays inside the try precisely so the
+        # crash-dump capture still runs on a start failure, the
+        # reason r49's control pass still produced its bugcheck
+        # report).
+        $launch = $script:r50Verify.Substring($script:r50Verify.IndexOf('# --- launch ---'))
+        $launch | Should -Match 'Start-CleanQemuProcess -QemuPath \$QemuPath -ArgumentList \$argString'
+        $launch | Should -Not -Match '\$qemu = Start-Process'
+        $script:r50Verify | Should -Match 'QEMU monitor is up; booting'
+        $script:r50Verify | Should -Match ([regex]::Escape('if ($null -ne $qemu -and -not $qemu.HasExited)'))
+        $script:r50Verify | Should -Match ([regex]::Escape('if ($null -ne $qemu -and $qemu.HasExited)'))
+        $script:r50Verify | Should -Match ([regex]::Escape("throw ('QEMU exited early (exit {0}); see {1}' -f `$qemu.ExitCode, `$StderrLogPath)"))
+    }
+
+    It 'build.yml claims the control screenshots and report only when each was actually attached (round 50)' {
+        # Round 50 (r50-diag/mechanism-note.md §6): r49's Release
+        # notes claimed the control screenshots were attached
+        # when the only control extra was the 311-byte stderr log
+        # -- `$controlExtrasAdded` was set by ANY control extra.
+        # The flag is split: shots and report each get their own
+        # flag, and the QEMU log / stdout / stderr set neither.
+        $buildYml = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../.github/workflows/build.yml') -Raw
+        $buildYml | Should -Match '\$controlShotsAdded = \$false'
+        $buildYml | Should -Match '\$controlReportAdded = \$false'
+        $buildYml | Should -Not -Match 'controlExtrasAdded'
+        $buildYml | Should -Match 'The no-KD control pass screenshots \(shot-control-\*\.png\) are attached too'
+        $buildYml | Should -Match 'The no-KD control pass report \(micpe-bugcheck-control\.txt\) is attached too'
     }
 }

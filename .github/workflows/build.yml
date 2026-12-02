@@ -625,7 +625,16 @@ jobs:
           # control dump disk is NOT uploaded here (same file name as
           # the KD pass disk, and the bugcheck report is the primary
           # evidence); it stays in the micpe-clean-verify artifact.
-          $controlExtrasAdded = $false
+          # Round 50: the old single flag was set by ANY control
+          # extra (screenshots, report, QEMU log, stdout, stderr)
+          # -- r49's Release notes claimed the control screenshots
+          # were attached when the only control extra was the
+          # 311-byte stderr log. Shots and report each get their
+          # own flag now; the QEMU log / stdout / stderr set
+          # neither, and each notes sentence is generated only when
+          # its asset was actually attached.
+          $controlShotsAdded = $false
+          $controlReportAdded = $false
           $controlShotDir = Join-Path $env:GITHUB_WORKSPACE 'verify-clean-out-control\screenshots'
           if (Test-Path -LiteralPath $controlShotDir) {
             $controlPngDir = Join-Path $env:GITHUB_WORKSPACE 'verify-clean-out-control\screenshots-png'
@@ -636,19 +645,18 @@ jobs:
               $controlDest = Join-Path $controlPngDir $controlName
               if ($controlShot -ne $controlDest) { Move-Item -LiteralPath $controlShot -Destination $controlDest -Force }
               $releaseExtras += $controlDest
-              $controlExtrasAdded = $true
+              $controlShotsAdded = $true
             }
             $controlReport = Join-Path $env:GITHUB_WORKSPACE 'verify-clean-out-control\micpe-bugcheck.txt'
             if (Test-Path -LiteralPath $controlReport) {
               $controlReportCopy = Join-Path $env:GITHUB_WORKSPACE 'verify-clean-out-control\micpe-bugcheck-control.txt'
               Copy-Item -LiteralPath $controlReport -Destination $controlReportCopy -Force
               $releaseExtras += $controlReportCopy
-              $controlExtrasAdded = $true
+              $controlReportAdded = $true
             }
             $controlQemuLog = Join-Path $env:GITHUB_WORKSPACE 'verify-clean-out-control\micpe-qemu.log'
             if (Test-Path -LiteralPath $controlQemuLog) {
               $releaseExtras += $controlQemuLog
-              $controlExtrasAdded = $true
             }
             # Round 32: the control pass's QEMU stdout/stderr (same
             # redirect as the KD pass) -- round 31's control QEMU also
@@ -657,7 +665,6 @@ jobs:
               $controlStreamPath = Join-Path $env:GITHUB_WORKSPACE "verify-clean-out-control\$controlStream"
               if (Test-Path -LiteralPath $controlStreamPath) {
                 $releaseExtras += $controlStreamPath
-                $controlExtrasAdded = $true
               }
             }
           }
@@ -677,8 +684,11 @@ jobs:
           "@
           if ($releaseExtras.Count -gt 0) {
             $notes += "`nQEMU screenshots from the clean verify run are attached to this release."
-            if ($controlExtrasAdded) {
-              $notes += "`nThe no-KD control pass screenshots (shot-control-*.png) and report (micpe-bugcheck-control.txt) are attached too."
+            if ($controlShotsAdded) {
+              $notes += "`nThe no-KD control pass screenshots (shot-control-*.png) are attached too."
+            }
+            if ($controlReportAdded) {
+              $notes += "`nThe no-KD control pass report (micpe-bugcheck-control.txt) is attached too."
             }
           }
           # The upload itself lives in Publish-CleanRelease.ps1: core files

@@ -2324,6 +2324,27 @@ function Write-CleanKdInitScript {
         # XDRIVE stays (the direct read, for the DriveMap
         # cross-check) and TGTROOT stays ((c) re-check). The RET
         # command is untouched (the round 48 slimming stays).
+        # Round 50: the four probes are REORDERED, not deleted
+        # (r50-diag/mechanism-note.md §2). r49 died in the first
+        # probe (wininit XDRIVE), so the DeviceMap reads -- the
+        # (a1) answer -- sat behind the suspected killer and never
+        # printed. The probe set and the output volume are
+        # unchanged (same four probes, same .catch count): only
+        # the order changes, so the experiment isolates the
+        # command, not the volume. DEVMAP+DEVDIR move to first
+        # place (right after `!thread`), TGTROOT stays third,
+        # XDRIVE moves to last among the probes (after TGTROOT,
+        # before `.reload /user`). XDRIVE is NOT deleted this
+        # round: deleting it would conflate "removed `!object`"
+        # with "shortened the command" and destroy the
+        # attribution -- if the death follows `!object` to its
+        # new last place, that is the evidence; if it follows
+        # the first position instead, `!object` is exonerated.
+        # Probe splitting (`.if` / dual breakpoint) is NOT done:
+        # `.if` cannot be validated locally (MockKd never
+        # executes breakpoint command strings) and the reorder
+        # already banks the (a1) answer before the suspected
+        # killer runs (r49 §5.2 reasons still hold).
         # The register map is corrected (r42, live-confirmed in
         # r43): NtLoadKey takes only two POBJECT_ATTRIBUTES
         # (TargetKey in rcx, SourceFile in rdx); r40's `du
@@ -2350,7 +2371,7 @@ function Write-CleanKdInitScript {
         # relative `bu` on a user-mode DLL as the sole RET
         # source -- round 46 reads the return with a live `bp`
         # instead.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .echo *** NTLOADKEY DEVMAP ***; .catch { dt nt!_DEVICE_MAP (poi(@$proc+0x588) & 0xfffffffffffffff0) DriveMap }; .echo *** NTLOADKEY DEVDIR ***; .catch { dt nt!_DEVICE_MAP (poi(@$proc+0x588) & 0xfffffffffffffff0) DosDevicesDirectory }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY DEVMAP ***; .catch { dt nt!_DEVICE_MAP (poi(@$proc+0x588) & 0xfffffffffffffff0) DriveMap }; .echo *** NTLOADKEY DEVDIR ***; .catch { dt nt!_DEVICE_MAP (poi(@$proc+0x588) & 0xfffffffffffffff0) DosDevicesDirectory }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -3355,6 +3376,74 @@ function Test-CleanUdpPortFree {
         }
     }
     catch { return $true }
+}
+
+function Test-CleanTcpPortFree {
+    # Round 50: is TCP $Port free to bind on 127.0.0.1? A real bind
+    # test (the TCP sibling of Test-CleanUdpPortFree, round 43):
+    # QEMU's serial chardev binds tcp:127.0.0.1:$Port, so the probe
+    # binds the same address with the same strictness (no address
+    # reuse -- a TIME_WAIT socket blocks it, exactly as it blocks
+    # QEMU). Returns $true when free, $false when another socket
+    # holds the port. Never throws: an inconclusive check fails
+    # OPEN (returns $true) -- the check is advisory, QEMU's own
+    # bind is the real test, and a check failure must not itself
+    # block a pass. Round 49: the control QEMU died at once because
+    # TCP 50001 was held (50001 sits inside Windows' default
+    # dynamic range 49152-65535, the same class as round 43's UDP
+    # 50002); the run log had no port check at all before the
+    # start, so the next round could not tell who held it.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Port
+    )
+    $listener = $null
+    try {
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+        try { $listener.ExclusiveAddressUse = $true } catch {}
+        try {
+            $listener.Start()
+            return $true
+        }
+        catch [System.Net.Sockets.SocketException] {
+            if ($_.Exception.SocketErrorCode -eq [System.Net.Sockets.SocketError]::AddressAlreadyInUse) { return $false }
+            return $true
+        }
+        finally {
+            try { $listener.Stop() } catch {}
+        }
+    }
+    catch { return $true }
+}
+
+function Write-CleanTcpPortOccupant {
+    # Round 50: best-effort "who holds TCP $Port" for the job log
+    # (r49 §十二 #2: the control pass died on a 50001 bind failure
+    # and the log had no port-occupancy check at all). Runs only
+    # when the pre-flight says busy. Uses Get-NetTCPConnection when
+    # available (Windows); never throws and never changes the start
+    # flow -- a failed lookup just logs that it is unavailable.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Port
+    )
+    try {
+        $conns = Get-NetTCPConnection -LocalPort $Port -ErrorAction Stop | Where-Object { $_.State -in 'Listen', 'TimeWait', 'Established' }
+        if (-not $conns) {
+            Write-Host ('TCP port {0}: no listener or connection found (the holder may already be gone)' -f $Port)
+            return
+        }
+        foreach ($c in $conns) {
+            $name = ''
+            try { $name = (Get-Process -Id $c.OwningProcess -ErrorAction Stop).ProcessName } catch {}
+            Write-Host ('TCP port {0} held by PID {1} ({2}), state {3}, local {4}, remote {5}' -f $Port, $c.OwningProcess, $name, $c.State, $c.LocalAddress, $c.RemoteAddress)
+        }
+    }
+    catch {
+        Write-Host ('TCP port {0}: occupant lookup unavailable ({1})' -f $Port, $_.Exception.Message)
+    }
 }
 
 function Save-CleanKdConsoleOutput {
@@ -5849,6 +5938,135 @@ function Get-CleanQemuArgList {
     return ,$args
 }
 
+function Start-CleanQemuProcess {
+    # Round 50: start QEMU and wait for the monitor, with retries
+    # for a transient serial-port bind failure. Round 49's control
+    # pass died at once because TCP 50001 was held by an unrelated
+    # socket (50001 sits inside Windows' default dynamic range
+    # 49152-65535, the same class as round 43's UDP 50002); the
+    # pre-flight check and the start both run inside the retry
+    # loop, so a transiently held port retries instead of voiding
+    # the pass -- the same shape as Start-CleanKdSession's round 43
+    # loop. Only a bind failure retries: an early exit whose stderr
+    # says 'Failed to bind socket' is a port conflict (serial or
+    # monitor); any other early exit throws at once, and a monitor
+    # that never comes up throws at once (after killing the still-
+    # running QEMU, so no 4 GB process is left on the runner).
+    # The pre-flight runs only when the serial chardev is TCP
+    # ($KdTransport -eq 'serial' -- the control pass and the old
+    # serial KD path); the kdnet KD pass uses '-serial none' and
+    # skips it, but the start retry still covers its monitor port.
+    # Returns the running process (monitor up) or throws. Never
+    # returns a dead or monitor-less process.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $QemuPath,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ArgumentList,
+
+        [string] $MonitorPort = '4444',
+
+        [string] $StdoutLogPath,
+
+        [string] $StderrLogPath,
+
+        [ValidateSet('serial', 'kdnet')]
+        [string] $KdTransport = 'serial',
+
+        [string] $KdPort = '50001',
+
+        [int] $StartAttempts = 3,
+
+        [int] $StartRetryWaitSec = 10,
+
+        [int] $MonitorWaitSec = 120,
+
+        [int] $MonitorPollSec = 5
+    )
+    $attempts = [Math]::Max(1, $StartAttempts)
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        if ($KdTransport -eq 'serial') {
+            # Round 50 pre-flight: do not start QEMU into a port
+            # the OS already holds -- that start is certain to die
+            # at once on 'Failed to bind socket' (r49 proved it).
+            # Wait once, re-check, then retry on the next attempt
+            # or throw on the last (round 43 shape).
+            if (-not (Test-CleanTcpPortFree -Port ([int]$KdPort))) {
+                Write-Host ('QEMU serial TCP port 127.0.0.1:{0} is busy, waiting {1}s before starting QEMU (attempt {2} of {3})' -f $KdPort, $StartRetryWaitSec, $attempt, $attempts)
+                Write-CleanTcpPortOccupant -Port ([int]$KdPort)
+                Start-Sleep -Seconds $StartRetryWaitSec
+                if (-not (Test-CleanTcpPortFree -Port ([int]$KdPort))) {
+                    if ($attempt -eq $attempts) {
+                        throw ('QEMU failed to start: TCP port {0} is in use by the OS (QEMU would fail with ''Failed to bind socket''); the port is inside Windows'' default dynamic range 49152-65535, so an outbound socket can transiently claim it -- see the occupant line above' -f $KdPort)
+                    }
+                    continue
+                }
+            }
+            else {
+                # Round 44 lesson for the UDP pre-flight: the free
+                # path logs too, so a free pre-flight leaves a log
+                # line proving the check ran.
+                Write-Host ('QEMU serial TCP port 127.0.0.1:{0} is free (pre-flight check passed, attempt {1} of {2})' -f $KdPort, $attempt, $attempts)
+            }
+        }
+        if ($attempt -gt 1) {
+            Write-Host ('QEMU start attempt {0} of {1}: {2} {3}' -f $attempt, $attempts, $QemuPath, $ArgumentList)
+        }
+        $qemu = Start-Process -FilePath $QemuPath -ArgumentList $ArgumentList -PassThru -NoNewWindow -RedirectStandardOutput $StdoutLogPath -RedirectStandardError $StderrLogPath
+        if ($null -eq $qemu) { throw 'failed to start QEMU' }
+        # Wait for the monitor to accept connections (moved here
+        # from the main flow in round 50, so the start and its
+        # retry live in one place).
+        $monitorUp = $false
+        $deadline = (Get-Date).AddSeconds($MonitorWaitSec)
+        while ((Get-Date) -lt $deadline) {
+            if ($qemu.HasExited) { break }
+            try {
+                $null = Invoke-CleanMonitorCommand -Port $MonitorPort -Command 'info status' -ReadResponse
+                $monitorUp = $true
+                break
+            }
+            catch {
+                Start-Sleep -Seconds $MonitorPollSec
+            }
+        }
+        if ($monitorUp) {
+            Write-Host 'QEMU monitor is up; booting'
+            return $qemu
+        }
+        # This attempt failed: say why before retrying or throwing.
+        # The stderr file is read after a short settle (the redirect
+        # flushes on process exit; a still-empty file means the bind
+        # error never landed, and the attempt is not retried).
+        Start-Sleep -Milliseconds 500
+        $stderrText = ''
+        if ($StderrLogPath -and (Test-Path -LiteralPath $StderrLogPath)) {
+            try { $stderrText = [System.IO.File]::ReadAllText($StderrLogPath) } catch {}
+        }
+        if ($qemu.HasExited) {
+            Write-Host ('QEMU exited early (exit {0}); stderr: {1}' -f $qemu.ExitCode, $StderrLogPath)
+            if ($stderrText -and $stderrText.Trim()) {
+                $stderrLines = @($stderrText -split "`r`n|`n" | Where-Object { $_.Trim() })
+                Write-Host ('QEMU stderr: {0}' -f (($stderrLines | Select-Object -Last 5) -join ' | '))
+            }
+            if (($stderrText -match 'Failed to bind socket') -and ($attempt -lt $attempts)) {
+                Write-Host ('QEMU start failed on a serial/monitor bind conflict (attempt {0} of {1}); retrying in {2}s' -f $attempt, $attempts, $StartRetryWaitSec)
+                Start-Sleep -Seconds $StartRetryWaitSec
+                continue
+            }
+            throw ('QEMU exited early (exit {0}); see {1}' -f $qemu.ExitCode, $StderrLogPath)
+        }
+        # The monitor never came up but QEMU still runs: kill it
+        # (no 4 GB process left behind) and throw at once -- this
+        # is not a port conflict, so retrying would not help.
+        try { $qemu.Kill() } catch {}
+        throw ('QEMU monitor never came up within {0} s' -f $MonitorWaitSec)
+    }
+    throw 'failed to start QEMU'
+}
+
 # --- launch ---------------------------------------------------------------
 
 if (-not $ParseOnly) {
@@ -6009,8 +6227,13 @@ Write-Host "starting QEMU: $QemuPath $argString"
 # launched it without redirection, so when QEMU died ~100 s in
 # its exit reason went nowhere (the -D micpe-qemu.log only records
 # -d debug logging and stayed 0 bytes).
-$qemu = Start-Process -FilePath $QemuPath -ArgumentList $argString -PassThru -NoNewWindow -RedirectStandardOutput $qemuStdoutLog -RedirectStandardError $qemuStderrLog
-if ($null -eq $qemu) { throw 'failed to start QEMU' }
+# Round 50: the start itself (with the serial-port pre-flight and
+# the bind-failure retry) lives in Start-CleanQemuProcess and runs
+# inside the try below, so the finally block's crash-dump capture
+# still runs on a start failure -- that is why r49's control pass
+# still produced its micpe-bugcheck-control.txt. $qemu stays $null
+# until the call returns (the finally block guards on it).
+$qemu = $null
 
 $shotsTaken = 0
 $shotIndex = 0
@@ -6019,26 +6242,13 @@ $script:blueScreenSeen = $false
 $script:guestMemoryElf = $null
 $script:kdProc = $null
 try {
-    # Wait for the monitor to accept connections.
-    $monitorUp = $false
-    $deadline = (Get-Date).AddSeconds(120)
-    while ((Get-Date) -lt $deadline) {
-        if ($qemu.HasExited) {
-            throw "QEMU exited early (exit $($qemu.ExitCode)); see $qemuLog"
-        }
-        try {
-            $null = Invoke-CleanMonitorCommand -Port $MonitorPort -Command 'info status' -ReadResponse
-            $monitorUp = $true
-            break
-        }
-        catch {
-            Start-Sleep -Seconds 5
-        }
-    }
-    if (-not $monitorUp) {
-        throw 'QEMU monitor never came up within 120 s'
-    }
-    Write-Host 'QEMU monitor is up; booting'
+    # Round 50: start QEMU and wait for the monitor (serial-port
+    # pre-flight + bind-failure retry live in the function; the
+    # monitor is up when it returns, or it throws with the real
+    # reason). The start stays inside this try so the finally
+    # block's crash-dump capture still runs on a start failure.
+    $qemu = Start-CleanQemuProcess -QemuPath $QemuPath -ArgumentList $argString -MonitorPort $MonitorPort -StdoutLogPath $qemuStdoutLog -StderrLogPath $qemuStderrLog -KdTransport $KdTransport -KdPort $KdPort
+    if ($null -eq $qemu) { throw 'failed to start QEMU' }
 
     # Round 26: attach the live KD session now, while the guest is
     # still early in boot -- the kernel re-sends its initial
@@ -6411,9 +6621,12 @@ finally {
     catch {
         # Monitor already gone (QEMU exited); nothing to quit.
     }
-    if (-not $qemu.HasExited) {
+    # Round 50: $qemu can still be $null here when the start
+    # itself failed inside the try (StrictMode would throw on an
+    # unassigned variable, masking the real error).
+    if ($null -ne $qemu -and -not $qemu.HasExited) {
         $qemu.WaitForExit(15000)
-        if (-not $qemu.HasExited) {
+        if ($null -ne $qemu -and -not $qemu.HasExited) {
             $qemu.Kill()
         }
     }
@@ -6422,7 +6635,7 @@ finally {
     # log never said why. A code here plus micpe-qemu-stderr.log is
     # the first witness for the next round; the boot-wait check above
     # throws on the same fact while QEMU is still the story.
-    if ($qemu.HasExited) {
+    if ($null -ne $qemu -and $qemu.HasExited) {
         Write-Host ('QEMU exit code: {0} (stderr: {1})' -f $qemu.ExitCode, $qemuStderrLog)
     }
     # Round 26: stop the live KD session now that QEMU has exited, so
