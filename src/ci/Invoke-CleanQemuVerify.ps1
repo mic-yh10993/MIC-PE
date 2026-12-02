@@ -2302,6 +2302,28 @@ function Write-CleanKdInitScript {
         # saved lines pay for the DOSDIR listing, so the entry
         # command's total output is no larger than round 47's.
         # The `bp /1` mechanism itself is untouched.
+        # Round 49: the DOSDIR probe is deleted and replaced
+        # by two `dt` probes (r49-diag/mechanism-note.md §2).
+        # r48 proved DOSDIR fails as a method: `!object \??`
+        # cannot resolve even the `\??` directory object itself
+        # at the NtLoadKey entry, so another `!object` path
+        # probe would repeat the same failure in a new shape.
+        # The new probes resolve no path: they read the calling
+        # process's DeviceMap with `dt nt!_DEVICE_MAP` -- DEVMAP
+        # reads DriveMap (bit 23 = X: assigned; X is drive
+        # letter 23, A=0) and DEVDIR reads DosDevicesDirectory
+        # (the directory object address, or 0). The DeviceMap
+        # address comes from the EPROCESS: `poi(@$proc+0x588)`
+        # is the EX_FAST_REF value (_EPROCESS.DeviceMap = 0x588,
+        # verified offline from the target kernel's
+        # ntkrnlmp.pdb, GUID
+        # 4738AC02284CCC451E86A727E513D1131; the PDB's
+        # _KTHREAD.Teb = 0xF0 matches round 30's live-verified
+        # offset, so the layout is trusted), masked with
+        # `& 0xfffffffffffffff0` to clear the low RefCnt bits.
+        # XDRIVE stays (the direct read, for the DriveMap
+        # cross-check) and TGTROOT stays ((c) re-check). The RET
+        # command is untouched (the round 48 slimming stays).
         # The register map is corrected (r42, live-confirmed in
         # r43): NtLoadKey takes only two POBJECT_ATTRIBUTES
         # (TargetKey in rcx, SourceFile in rdx); r40's `du
@@ -2328,7 +2350,7 @@ function Write-CleanKdInitScript {
         # relative `bu` on a user-mode DLL as the sole RET
         # source -- round 46 reads the return with a live `bp`
         # instead.
-        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .echo *** NTLOADKEY DOSDIR ***; .catch { !object \\?? }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
+        'bu nt!NtLoadKey ".echo *** NTLOADKEY ***; !thread; .echo *** NTLOADKEY XDRIVE ***; .catch { !object \\??\\X: }; .echo *** NTLOADKEY DEVMAP ***; .catch { dt nt!_DEVICE_MAP (poi(@$proc+0x588) & 0xfffffffffffffff0) DriveMap }; .echo *** NTLOADKEY DEVDIR ***; .catch { dt nt!_DEVICE_MAP (poi(@$proc+0x588) & 0xfffffffffffffff0) DosDevicesDirectory }; .echo *** NTLOADKEY TGTROOT ***; .catch { ? poi(@rcx+0x08) }; .reload /user; .catch { bp /1 kernelbase+0xb704d \".echo *** NTLOADKEY RET ***; .catch { ? @rax }; g\" }; .catch { du poi(poi(@rdx+0x10)+8) }; .catch { du poi(poi(@rcx+0x10)+8) }; g"'
         'bl'
         '.echo *** KD-INIT BU ISSUED ***'
         'g'
@@ -5044,6 +5066,49 @@ function Test-CleanKdTransportLost {
     return $false
 }
 
+function Test-CleanKdLogStale {
+    # Round 49: true when the KD log has not grown since a
+    # baseline taken at $Since -- no new evidence is arriving.
+    # The round 48 transport check reads the lost line, which
+    # lags the debugger state (kd.exe's `-logo` output is
+    # block-buffered; round 48's lost line landed in the file
+    # ~3 min after the transport died, so the wait ran its
+    # full 120 s for nothing). File growth does not lag: as
+    # long as kd.exe writes, the log grows (size or
+    # LastWriteTime moves); when both are unchanged for
+    # StaleAfterSec, the debugger has gone quiet. The stale
+    # clock starts when the wait starts ($Since), not at the
+    # file's LastWriteTime -- the mtime itself is buffered.
+    # A missing or unreadable log is never stale (the caller
+    # returns false on a missing log anyway). Pure predicate
+    # on the log file; never throws.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $KdLogPath,
+
+        [Parameter(Mandatory)]
+        [long] $BaselineLength,
+
+        [Parameter(Mandatory)]
+        [datetime] $BaselineLastWriteTime,
+
+        [Parameter(Mandatory)]
+        [datetime] $Since,
+
+        [int] $StaleAfterSec = 90
+    )
+    if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
+    try {
+        $current = Get-Item -LiteralPath $KdLogPath -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+    if ($current.Length -ne $BaselineLength -or $current.LastWriteTime -ne $BaselineLastWriteTime) { return $false }
+    return ((Get-Date) - $Since).TotalSeconds -ge $StaleAfterSec
+}
+
 function Wait-CleanKdLsassExit {
     # Round 45: after the screenshot loop, give the guest a grace
     # period to reach the lsass exit when the KD log does not have
@@ -5078,6 +5143,8 @@ function Wait-CleanKdLsassExit {
 
         [int] $PollIntervalSec = 5,
 
+        [int] $StaleAfterSec = 90,
+
         [System.Diagnostics.Process] $QemuProcess
     )
     if (-not (Test-Path -LiteralPath $KdLogPath)) { return $false }
@@ -5103,6 +5170,26 @@ function Wait-CleanKdLsassExit {
         Write-Host 'KD evidence grace wait skipped: transport already lost in micpe-kd.log (no new evidence will arrive)'
         return $false
     }
+    # Round 49: the round 48 transport check never fired --
+    # the lost line lags the debugger state (kd.exe's `-logo`
+    # output is block-buffered; round 48's lost line landed
+    # in the file ~3 min after the transport died), so a dead
+    # transport is invisible in the file while the wait runs.
+    # File growth is the signal that does not lag: as long as
+    # kd.exe writes, the log grows; when it stops growing,
+    # no new evidence is arriving. The stale clock starts
+    # when the wait starts (not at the file's LastWriteTime --
+    # the mtime itself is buffered), and any growth resets it.
+    $staleBaseline = $null
+    try {
+        $staleBaseline = Get-Item -LiteralPath $KdLogPath -ErrorAction Stop
+    }
+    catch {
+        return $false
+    }
+    $staleBaselineLength = $staleBaseline.Length
+    $staleBaselineLastWriteTime = $staleBaseline.LastWriteTime
+    $staleSince = Get-Date
     $deadline = (Get-Date) + [TimeSpan]::FromSeconds($TimeoutSec)
     $waitLogged = $false
     while ($true) {
@@ -5125,6 +5212,31 @@ function Wait-CleanKdLsassExit {
         if (Test-CleanKdTransportLost -KdLogPath $KdLogPath) {
             Write-Host 'KD evidence grace wait aborted: transport lost during the wait (no new evidence will arrive)'
             return $false
+        }
+        # Round 49: stale-log abort -- the transport check
+        # above reads the lost line, which lags; growth does
+        # not. Any growth since the baseline resets the clock
+        # (the lsass exit is itself growth, so a landing exit
+        # can never be cut off by this check); stillness for
+        # StaleAfterSec means the debugger has gone quiet and
+        # the wait is burning time for nothing. The exit/hit
+        # checks above run first: evidence already in the log
+        # still wins over the stale check.
+        if (Test-CleanKdLogStale -KdLogPath $KdLogPath -BaselineLength $staleBaselineLength -BaselineLastWriteTime $staleBaselineLastWriteTime -Since $staleSince -StaleAfterSec $StaleAfterSec) {
+            Write-Host ("KD evidence grace wait aborted: micpe-kd.log has not grown for {0}s (no new evidence is arriving)" -f $StaleAfterSec)
+            return $false
+        }
+        $currentLog = $null
+        try {
+            $currentLog = Get-Item -LiteralPath $KdLogPath -ErrorAction Stop
+        }
+        catch {
+            return $false
+        }
+        if ($currentLog.Length -ne $staleBaselineLength -or $currentLog.LastWriteTime -ne $staleBaselineLastWriteTime) {
+            $staleBaselineLength = $currentLog.Length
+            $staleBaselineLastWriteTime = $currentLog.LastWriteTime
+            $staleSince = Get-Date
         }
         if ($null -ne $QemuProcess -and $QemuProcess.HasExited) { return $false }
         if ((Get-Date) -ge $deadline) { return $false }

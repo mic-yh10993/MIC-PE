@@ -8979,8 +8979,8 @@ Describe 'Round 42 seed (rerun 42) KD NtLoadKey entry breakpoint (live one-shot 
         # Exactly two escaped inner quotes: the RET command is
         # one quoted string inside the outer `bu "..."`.
         ([regex]::Matches($init[6], '\\"').Count) | Should -Be 2
-        # `.catch` count: bp 1 + RET read 1 + path probes 3 + `du` reads 2 = 7 (round 48: the RET command dropped its `!thread`).
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 7
+        # `.catch` count: bp 1 + RET read 1 + path probes 4 + `du` reads 2 = 8 (round 49: DEVMAP+DEVDIR replace DOSDIR, probes 3 -> 4).
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 8
         ($init -join "`n") | Should -Match 'kernelbase'
         ($init -join "`n") | Should -Match 'NTLOADKEY RET'
         $init[7] | Should -Be 'bl'
@@ -9284,7 +9284,8 @@ Describe 'Round 44 KD LSAERR-first NTTERMINATE command and deleted return breakp
         $init[6] | Should -Match '; g"$'
         # Round 47: `.catch` count 5 -> 8 (three path probes).
         # Round 48: 8 -> 7 (the RET command dropped `!thread`).
-        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 7
+        # Round 49: 7 -> 8 (DEVMAP+DEVDIR replace DOSDIR, probes 3 -> 4).
+        ([regex]::Matches($init[6], '\.catch').Count) | Should -Be 8
         # The return breakpoint lives in the entry command now:
         # `kernelbase` appears, but never as a static `bu` line.
         ($init -join "`n") | Should -Match 'kernelbase'
@@ -9601,7 +9602,8 @@ Describe 'Round 46 seed (rerun 45) KD live one-shot return breakpoint for RegLoa
         ([regex]::Matches($line, '\\"').Count) | Should -Be 2
         # Round 47: `.catch` count 5 -> 8 (three path probes).
         # Round 48: 8 -> 7 (the RET command dropped `!thread`).
-        ([regex]::Matches($line, '\.catch').Count) | Should -Be 7
+        # Round 49: 7 -> 8 (DEVMAP+DEVDIR replace DOSDIR, probes 3 -> 4).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
@@ -9782,6 +9784,9 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Round 48: SYSROOT is deleted, DOSDIR (`!object \??`)
         # replaces it (r48-diag/mechanism-note.md §2), and the
         # RET command dropped its `!thread`.
+        # Round 49: DOSDIR is deleted, DEVMAP+DEVDIR (`dt
+        # nt!_DEVICE_MAP ... DriveMap / DosDevicesDirectory`)
+        # replace it (r49-diag/mechanism-note.md §2).
         Write-CleanKdInitScript -InitScriptPath $script:r47KdInit
         $init = Get-Content -LiteralPath $script:r47KdInit
         $init.Count | Should -Be 11
@@ -9789,11 +9794,13 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         $line | Should -Match 'bu nt!NtLoadKey'
         $line | Should -Match 'NTLOADKEY'
         $line | Should -Match 'NTLOADKEY XDRIVE'
-        $line | Should -Match 'NTLOADKEY DOSDIR'
+        $line | Should -Match 'NTLOADKEY DEVMAP'
+        $line | Should -Match 'NTLOADKEY DEVDIR'
+        $line | Should -Not -Match 'NTLOADKEY DOSDIR'
         $line | Should -Not -Match 'NTLOADKEY SYSROOT'
         $line | Should -Match 'NTLOADKEY TGTROOT'
         $line.Contains('!object \\??\\X:') | Should -BeTrue
-        $line.Contains('!object \\??') | Should -BeTrue
+        $line.Contains('!object \\?? }') | Should -BeFalse
         $line | Should -Match 'poi\(@rcx\+0x08\)'
         $line | Should -Match '\.reload /user'
         $line | Should -Match 'bp /1 kernelbase\+0xb704d'
@@ -9801,11 +9808,12 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         $line | Should -Match '\? @rax'
         $line | Should -Not -Match 'gu'
         $line | Should -Match '; g"$'
-        # Order: the three probes before the reload, the reload
+        # Order: the four probes before the reload, the reload
         # before the `bp`, the `bp` before the RET echo, the RET
         # echo before the `du` reads.
-        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DOSDIR')
-        $line.IndexOf('NTLOADKEY DOSDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVMAP')
+        $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
+        $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
         $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
         $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
@@ -9813,10 +9821,10 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
         # Exactly two escaped inner quotes (the RET command only);
         # the probes add no quotes.
         ([regex]::Matches($line, '\\"').Count) | Should -Be 2
-        # `.catch` count: bp 1 + RET read 1 + path probes 3 +
-        # `du` reads 2 = 7 (round 48: the RET command dropped
-        # its `!thread`).
-        ([regex]::Matches($line, '\.catch').Count) | Should -Be 7
+        # `.catch` count: bp 1 + RET read 1 + path probes 4 +
+        # `du` reads 2 = 8 (round 49: DEVMAP+DEVDIR replace
+        # DOSDIR, probes 3 -> 4).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
@@ -9841,12 +9849,17 @@ Describe 'Round 47 seed (rerun 46) path-segment probes for 0xC000003A' {
             $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
             $entry.Count | Should -Be 1
             $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
-            $entry[0] | Should -Match 'NTLOADKEY DOSDIR'
+            $entry[0] | Should -Match 'NTLOADKEY DEVMAP'
+            $entry[0] | Should -Match 'NTLOADKEY DEVDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY DOSDIR'
             $entry[0] | Should -Not -Match 'NTLOADKEY SYSROOT'
             $entry[0].Contains('!object \??\X:') | Should -BeTrue
-            $entry[0].Contains('!object \??') | Should -BeTrue
             $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
-            $entry[0].Contains('!object \\??') | Should -BeFalse
+            $entry[0] | Should -Match 'dt nt!_DEVICE_MAP'
+            $entry[0] | Should -Match 'poi\(@\$proc\+0x588\)'
+            $entry[0] | Should -Match '0xfffffffffffffff0'
+            $entry[0] | Should -Match 'DriveMap'
+            $entry[0] | Should -Match 'DosDevicesDirectory'
             $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
             $entry[0] | Should -Match 'NTLOADKEY RET'
             $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
@@ -10004,6 +10017,10 @@ Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
         # command's total output is no larger than round 47's.
         # The `bp /1` mechanism itself is untouched (same
         # address, same `? @rax` read, same `/1` semantics).
+        # Round 49: DOSDIR is deleted, DEVMAP+DEVDIR (`dt
+        # nt!_DEVICE_MAP ... DriveMap / DosDevicesDirectory`)
+        # replace it (r49-diag/mechanism-note.md §2); the RET
+        # slimming stays.
         Write-CleanKdInitScript -InitScriptPath $script:r48KdInit
         $init = Get-Content -LiteralPath $script:r48KdInit
         $init.Count | Should -Be 11
@@ -10011,12 +10028,14 @@ Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
         $line | Should -Match 'bu nt!NtLoadKey'
         $line | Should -Match 'NTLOADKEY'
         $line | Should -Match 'NTLOADKEY XDRIVE'
-        $line | Should -Match 'NTLOADKEY DOSDIR'
+        $line | Should -Match 'NTLOADKEY DEVMAP'
+        $line | Should -Match 'NTLOADKEY DEVDIR'
+        $line | Should -Not -Match 'NTLOADKEY DOSDIR'
         $line | Should -Not -Match 'NTLOADKEY SYSROOT'
         $line | Should -Not -Match 'SystemRoot'
         $line | Should -Match 'NTLOADKEY TGTROOT'
         $line.Contains('!object \\??\\X:') | Should -BeTrue
-        $line.Contains('!object \\??') | Should -BeTrue
+        $line.Contains('!object \\?? }') | Should -BeFalse
         $line | Should -Match 'poi\(@rcx\+0x08\)'
         $line | Should -Match '\.reload /user'
         $line | Should -Match 'bp /1 kernelbase\+0xb704d'
@@ -10030,11 +10049,12 @@ Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
         $line | Should -Not -Match 'NTLOADKEY RET.*!thread'
         $line | Should -Not -Match 'gu'
         $line | Should -Match '; g"$'
-        # Order: the three probes before the reload, the reload
+        # Order: the four probes before the reload, the reload
         # before the `bp`, the `bp` before the RET echo, the RET
         # echo before the `du` reads.
-        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DOSDIR')
-        $line.IndexOf('NTLOADKEY DOSDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVMAP')
+        $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
+        $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
         $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
         $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
         $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
@@ -10042,9 +10062,10 @@ Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
         # Exactly two escaped inner quotes (the RET command only);
         # the probes add no quotes.
         ([regex]::Matches($line, '\\"').Count) | Should -Be 2
-        # `.catch` count: bp 1 + RET read 1 + path probes 3 +
-        # `du` reads 2 = 7 (round 47 was 8: RET reads were 2).
-        ([regex]::Matches($line, '\.catch').Count) | Should -Be 7
+        # `.catch` count: bp 1 + RET read 1 + path probes 4 +
+        # `du` reads 2 = 8 (round 49: DEVMAP+DEVDIR replace
+        # DOSDIR, probes 3 -> 4).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
         ($init -join "`n") | Should -Not -Match '\.if'
     }
 
@@ -10069,12 +10090,17 @@ Describe 'Round 48 seed (rerun 47) DOS namespace directory probe for (a1)' {
             $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
             $entry.Count | Should -Be 1
             $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
-            $entry[0] | Should -Match 'NTLOADKEY DOSDIR'
+            $entry[0] | Should -Match 'NTLOADKEY DEVMAP'
+            $entry[0] | Should -Match 'NTLOADKEY DEVDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY DOSDIR'
             $entry[0] | Should -Not -Match 'NTLOADKEY SYSROOT'
             $entry[0].Contains('!object \??\X:') | Should -BeTrue
-            $entry[0].Contains('!object \??') | Should -BeTrue
             $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
-            $entry[0].Contains('!object \\??') | Should -BeFalse
+            $entry[0] | Should -Match 'dt nt!_DEVICE_MAP'
+            $entry[0] | Should -Match 'poi\(@\$proc\+0x588\)'
+            $entry[0] | Should -Match '0xfffffffffffffff0'
+            $entry[0] | Should -Match 'DriveMap'
+            $entry[0] | Should -Match 'DosDevicesDirectory'
             $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
             $entry[0] | Should -Match 'NTLOADKEY RET'
             $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
@@ -10281,5 +10307,366 @@ Evaluate expression: 203 = 00000000`000000cb
         $parsed = ConvertFrom-CleanKdLog -Content 'Connected to Windows 10 22621 x64 target at (Sat Nov 28 19:47:11.855 2026 (UTC + 0:00)), ptr64 TRUE' -Transport 'kdnet'
         $evidence = Get-CleanKdVerdictEvidence -KdShutdown $parsed
         $evidence | Should -Be ''
+    }
+}
+
+Describe 'Round 49 seed (rerun 48) DeviceMap drive-letter probe for (a1)' {
+    BeforeAll {
+        # Same dot-source pattern as the round 44/46/47/48 blocks.
+        $script:r49Dir = Join-Path ([System.IO.Path]::GetTempPath()) "clean-r49-$(Get-Random)"
+        $script:r49Share = Join-Path $script:r49Dir 'share'
+        New-Item -ItemType Directory -Path $script:r49Share -Force | Out-Null
+        $script:r49Iso = Join-Path $script:r49Dir 'test.iso'
+        New-Item -ItemType File -Path $script:r49Iso -Force | Out-Null
+        $script:r49Work = Join-Path $script:r49Dir 'work'
+        New-Item -ItemType Directory -Path $script:r49Work -Force | Out-Null
+        $script:r49Code = Join-Path $script:r49Share 'edk2-x86_64-code.fd'
+        [System.IO.File]::WriteAllBytes($script:r49Code, (New-Object byte[] 3653632))
+        . "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -ParseOnly -IsoPath $script:r49Iso -OvmfPath $script:r49Code -WorkDir $script:r49Work
+        $script:r49Verify = Get-Content -LiteralPath "$PSScriptRoot/../src/ci/Invoke-CleanQemuVerify.ps1" -Raw
+        $script:r49KdInit = Join-Path $script:r49Work 'kd-init.txt'
+        $script:r49MockProcs = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $script:r49Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+
+        function Start-R49MockKd {
+            # Same launcher as the round 44/46/47/48 blocks.
+            param([string] $KdLogPath, [string] $InitPath, [string[]] $ExtraArgs)
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $script:r49Pwsh
+            $psi.ArgumentList.Add('-NoProfile')
+            $psi.ArgumentList.Add('-File')
+            $psi.ArgumentList.Add((Join-Path $PSScriptRoot 'MockKd.ps1'))
+            $psi.ArgumentList.Add('-k')
+            $psi.ArgumentList.Add('net:port=50002,key=1.2.3.4')
+            $psi.ArgumentList.Add('-y')
+            $psi.ArgumentList.Add('SRV*C:\fake-symbols')
+            $psi.ArgumentList.Add('-logo')
+            $psi.ArgumentList.Add($KdLogPath)
+            $psi.ArgumentList.Add('-c')
+            $psi.ArgumentList.Add(('$$>' + $InitPath))
+            foreach ($a in $ExtraArgs) { $psi.ArgumentList.Add($a) }
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::new()
+            $proc.StartInfo = $psi
+            $null = $proc.Start()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            $null = $proc.StandardError.ReadToEndAsync()
+            $script:r49MockProcs.Add($proc)
+            return $proc
+        }
+
+        function Stop-R49MockKd {
+            param([System.Diagnostics.Process] $Proc)
+            if ($null -eq $Proc) { return }
+            try { $Proc.StandardInput.Close() } catch {}
+            if (-not $Proc.WaitForExit(5000)) {
+                try { $Proc.Kill() } catch {}
+                $null = $Proc.WaitForExit(5000)
+            }
+            try { $Proc.Dispose() } catch {}
+        }
+    }
+
+    AfterAll {
+        foreach ($p in $script:r49MockProcs) {
+            try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+            try { $p.Dispose() } catch {}
+        }
+        Remove-Item -LiteralPath $script:r49Dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'entry line reads the DeviceMap instead of listing the DOS directory (round 49)' {
+        # Round 49 (r49-diag/mechanism-note.md §0-§2): r48's
+        # DOSDIR probe failed as a method -- `!object \??`
+        # cannot resolve even the `\??` directory object itself
+        # at the NtLoadKey entry, so another `!object` path
+        # probe would repeat the same failure in a new shape.
+        # The new probes do not resolve any path: they read the
+        # calling process's DeviceMap structure with `dt`
+        # (field-selected, one line each). DEVMAP reads DriveMap
+        # (bit 23 = X: assigned; X is drive letter 23, A=0);
+        # DEVDIR reads DosDevicesDirectory (the directory object
+        # address, or 0). The DeviceMap address comes from the
+        # EPROCESS: `poi(@$proc+0x588)` is the EX_FAST_REF value
+        # (_EPROCESS.DeviceMap = 0x588, verified offline from
+        # the target kernel's ntkrnlmp.pdb, GUID
+        # 4738AC02284CCC451E86A727E513D1131; the PDB's
+        # _KTHREAD.Teb = 0xF0 matches round 30's live-verified
+        # offset, so the layout is trusted), masked with
+        # `& 0xfffffffffffffff0` to clear the low RefCnt bits
+        # (PDB bitfield bits 0..3). DOSDIR is deleted; XDRIVE
+        # stays (the direct read, for the DriveMap对照) and
+        # TGTROOT stays ((c) re-check). The RET command is
+        # untouched. No `.if` anywhere (the init-script tests
+        # forbid it -- a breakpoint command that fails to parse
+        # would swallow `g` and freeze the guest, round 29);
+        # probe splitting (round 47 §十二 suggestion 2) is
+        # NOT done this round for exactly that reason -- see
+        # the mechanism note §5.2.
+        Write-CleanKdInitScript -InitScriptPath $script:r49KdInit
+        $init = Get-Content -LiteralPath $script:r49KdInit
+        $init.Count | Should -Be 11
+        $line = $init[6]
+        $line | Should -Match 'bu nt!NtLoadKey'
+        $line | Should -Match 'NTLOADKEY'
+        $line | Should -Match 'NTLOADKEY XDRIVE'
+        $line | Should -Match 'NTLOADKEY DEVMAP'
+        $line | Should -Match 'NTLOADKEY DEVDIR'
+        $line | Should -Not -Match 'NTLOADKEY DOSDIR'
+        $line | Should -Not -Match 'NTLOADKEY SYSROOT'
+        $line | Should -Not -Match 'SystemRoot'
+        $line | Should -Match 'NTLOADKEY TGTROOT'
+        $line.Contains('!object \\??\\X:') | Should -BeTrue
+        $line.Contains('!object \\?? }') | Should -BeFalse
+        $line | Should -Match 'dt nt!_DEVICE_MAP'
+        $line | Should -Match 'poi\(@\$proc\+0x588\)'
+        $line | Should -Match '0xfffffffffffffff0'
+        $line | Should -Match 'DriveMap'
+        $line | Should -Match 'DosDevicesDirectory'
+        $line | Should -Match 'poi\(@rcx\+0x08\)'
+        $line | Should -Match '\.reload /user'
+        $line | Should -Match 'bp /1 kernelbase\+0xb704d'
+        $line | Should -Match 'NTLOADKEY RET'
+        $line | Should -Match '\? @rax'
+        # RET command: echo + `? @rax` + `g` only -- no
+        # `!thread` (round 48 slimming, kept). The entry
+        # `!thread` is still there (one occurrence: the entry
+        # read, not the RET read).
+        ([regex]::Matches($line, '!thread').Count) | Should -Be 1
+        $line | Should -Not -Match 'NTLOADKEY RET.*!thread'
+        $line | Should -Not -Match 'gu'
+        $line | Should -Match '; g"$'
+        # Order: the four probes before the reload, the reload
+        # before the `bp`, the `bp` before the RET echo, the RET
+        # echo before the `du` reads.
+        $line.IndexOf('NTLOADKEY XDRIVE') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVMAP')
+        $line.IndexOf('NTLOADKEY DEVMAP') | Should -BeLessThan $line.IndexOf('NTLOADKEY DEVDIR')
+        $line.IndexOf('NTLOADKEY DEVDIR') | Should -BeLessThan $line.IndexOf('NTLOADKEY TGTROOT')
+        $line.IndexOf('NTLOADKEY TGTROOT') | Should -BeLessThan $line.IndexOf('.reload /user')
+        $line.IndexOf('.reload /user') | Should -BeLessThan $line.IndexOf('bp /1 kernelbase')
+        $line.IndexOf('bp /1 kernelbase') | Should -BeLessThan $line.IndexOf('NTLOADKEY RET')
+        $line.IndexOf('NTLOADKEY RET') | Should -BeLessThan $line.IndexOf('du poi(poi(@rdx')
+        # Exactly two escaped inner quotes (the RET command only);
+        # the probes add no quotes.
+        ([regex]::Matches($line, '\\"').Count) | Should -Be 2
+        # `.catch` count: bp 1 + RET read 1 + path probes 4 +
+        # `du` reads 2 = 8 (round 48 was 7: probes were 3).
+        ([regex]::Matches($line, '\.catch').Count) | Should -Be 8
+        ($init -join "`n") | Should -Not -Match '\.if'
+    }
+
+    It 'mock stores the DeviceMap probes verbatim and the slim RET (round 49)' {
+        # Round 49 (r49-diag/mechanism-note.md §2.3): the mock
+        # converter models kd's C-style unescape, so the stored
+        # entry line must carry the `dt` probes verbatim (no
+        # backslashes in them at all -- nothing to double) and
+        # the stored RET command must carry no `!thread` (the
+        # round 48 slimming). The MASM mask expression must
+        # survive the round trip intact: a dropped `&` or
+        # parenthesis would mean the stored command no longer
+        # computes the DeviceMap address.
+        $init = Join-Path $script:r49Work 'kd-init.txt'
+        Write-CleanKdInitScript -InitScriptPath $init
+        $log = Join-Path $script:r49Work 'micpe-kd-r49ntloadkey.log'
+        $proc = Start-R49MockKd -KdLogPath $log -InitPath $init -ExtraArgs @('-bonc')
+        try {
+            $state = @{}
+            $result = Invoke-CleanKdBreakIn -Process $proc -KdLogPath $log -InitScriptPath $init -State $state -BudgetSec 10 -PollIntervalSec 1 -InitTimeoutSec 30
+            $result.InitScriptRan | Should -BeTrue
+            $content = Get-Content -LiteralPath $log -Raw
+            $entry = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu nt!NtLoadKey ' })
+            $entry.Count | Should -Be 1
+            $entry[0] | Should -Match 'NTLOADKEY XDRIVE'
+            $entry[0] | Should -Match 'NTLOADKEY DEVMAP'
+            $entry[0] | Should -Match 'NTLOADKEY DEVDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY DOSDIR'
+            $entry[0] | Should -Not -Match 'NTLOADKEY SYSROOT'
+            $entry[0].Contains('!object \??\X:') | Should -BeTrue
+            $entry[0].Contains('!object \\??\\X:') | Should -BeFalse
+            $entry[0] | Should -Match 'dt nt!_DEVICE_MAP'
+            $entry[0] | Should -Match 'poi\(@\$proc\+0x588\)'
+            $entry[0] | Should -Match '0xfffffffffffffff0'
+            $entry[0] | Should -Match 'DriveMap'
+            $entry[0] | Should -Match 'DosDevicesDirectory'
+            $entry[0] | Should -Match 'poi\(@rcx\+0x08\)'
+            $entry[0] | Should -Match 'NTLOADKEY RET'
+            $entry[0] | Should -Match 'bp /1 kernelbase\+0xb704d'
+            $entry[0] | Should -Match 'kernelbase\+0xb704d "\.echo \*\*\* NTLOADKEY RET'
+            $entry[0] | Should -Match '\.echo \*\*\* NTLOADKEY RET \*\*\*; \.catch \{ \? @rax \}; g"'
+            $entry[0] | Should -Not -Match 'NTLOADKEY RET.*!thread'
+            $entry[0] | Should -Not -Match '\\"'
+            $entry[0] | Should -Not -Match 'gu'
+            $ret = @(($content -split "`n") | Where-Object { $_ -match '^MOCK-BP-STORED: bu KernelBase' })
+            $ret.Count | Should -Be 0
+        }
+        finally { Stop-R49MockKd -Proc $proc }
+    }
+
+    It 'DeviceMap dt output does not break NTTERMINATE parsing (round 49)' {
+        # Round 49 (r49-diag/mechanism-note.md §2.4): the new
+        # `*** NTLOADKEY DEVMAP ***` / `*** NTLOADKEY DEVDIR ***`
+        # markers match no parser branch, and the NTTERMINATE
+        # block scan breaks at any `***` marker -- so a DeviceMap
+        # probe block (two one-line `dt` field reads, no
+        # `Evaluate expression:` / `Owning Process` / `Image:`
+        # lines) sitting between two NTTERMINATE blocks must
+        # leave both blocks intact. The fixture has DriveMap
+        # 0x800000 (bit 23 set -- X: assigned, the (a1)-收回
+        # shape) and a nonzero DosDevicesDirectory.
+        $parsed = ConvertFrom-CleanKdLog -Content @'
+Connected to Windows 10 22621 x64 target at (Tue Dec  1 16:43:25.322 2026 (UTC + 0:00)), ptr64 TRUE
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4ccf080  Cid 0228.022c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4cce080       Image:         smss.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 0 = 00000000`00000000
+Evaluate expression: 0 = 00000000`00000000
+*** NTLOADKEY ***
+THREAD ffffa304a4d8c080  Cid 0278.027c  Teb: 000000a2c9552000 Win32Thread: ffffa304a16a9910 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         wininit.exe
+*** NTLOADKEY XDRIVE ***
+Object ??\X:  not found
+*** NTLOADKEY DEVMAP ***
+   +0x100 DriveMap       : 0x800000
+*** NTLOADKEY DEVDIR ***
+   +0x000 DosDevicesDirectory : 0xffff980e8fc07210
+*** NTLOADKEY TGTROOT ***
+Evaluate expression: 184 = 00000000`000000b8
+*** NTLOADKEY RET ***
+Evaluate expression: 3221225530 = 00000000`c000003a
+*** NTTERMINATE HIT ***
+THREAD ffffa304a4d8c080  Cid 0320.0324  Teb: 000000972f90b000 Win32Thread: 0000000000000000 RUNNING on processor 0
+Owning Process            ffffa304a4d90080       Image:         lsass.exe
+Evaluate expression: -1 = ffffffff`ffffffff
+Evaluate expression: 3221225473 = 00000000`c0000001
+Evaluate expression: 203 = 00000000`000000cb
+'@
+        $parsed.NtTerminateHit | Should -BeTrue
+        $parsed.NtTerminateBlocks.Count | Should -Be 2
+        $parsed.NtTerminateBlocks[0].Process | Should -Be 'smss.exe'
+        $parsed.NtTerminateBlocks[0].ExitCode32 | Should -Be 0
+        $parsed.NtTerminateBlocks[1].Process | Should -Be 'lsass.exe'
+        $parsed.NtTerminateBlocks[1].ExitCode32 | Should -Be 3221225473
+        $parsed.NtTerminateBlocks[1].LastErrorValue | Should -Be 203
+        $parsed.LastErrorValue | Should -Be 203
+        $parsed.LastErrorSource | Should -Be 'ntterminate'
+        $parsed.LsaErrorRecorded | Should -BeFalse
+    }
+
+    It 'stale log is detected when it has not grown (round 49)' {
+        # Round 49 (r49-diag/mechanism-note.md §5.1): the
+        # transport-lost line lags the debugger state (round
+        # 48: block-buffered `-logo` output, ~3 min late), so
+        # the grace wait needs a signal that does not depend
+        # on that line landing: file growth. A log whose size
+        # and LastWriteTime are unchanged since a baseline taken
+        # more than StaleAfterSec ago is stale -- no new
+        # evidence is arriving. A missing log is never stale
+        # (the caller returns false on a missing log anyway).
+        $log = Join-Path $script:r49Work 'evidence-stale.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $item = Get-Item -LiteralPath $log
+        $item.LastWriteTime = (Get-Date).AddSeconds(-120)
+        $baseline = Get-Item -LiteralPath $log
+        Test-CleanKdLogStale -KdLogPath $log -BaselineLength $baseline.Length -BaselineLastWriteTime $baseline.LastWriteTime -Since (Get-Date).AddSeconds(-120) -StaleAfterSec 90 | Should -BeTrue
+        Test-CleanKdLogStale -KdLogPath (Join-Path $script:r49Work 'no-such-log.log') -BaselineLength 0 -BaselineLastWriteTime (Get-Date) -Since (Get-Date) -StaleAfterSec 90 | Should -BeFalse
+    }
+
+    It 'stale log is not reported when the log grew or is fresh (round 49)' {
+        # Round 49: growth (size or LastWriteTime changed since
+        # the baseline) resets the stale clock, and a log that
+        # has not been still for StaleAfterSec yet is not stale
+        # -- otherwise a live transport whose lsass exit is
+        # about to land (round 44: 40-60 s after the gate) would
+        # be cut off.
+        $log = Join-Path $script:r49Work 'evidence-fresh.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $baseline = Get-Item -LiteralPath $log
+        # Fresh: baseline just taken, nothing is stale yet.
+        Test-CleanKdLogStale -KdLogPath $log -BaselineLength $baseline.Length -BaselineLastWriteTime $baseline.LastWriteTime -Since (Get-Date) -StaleAfterSec 90 | Should -BeFalse
+        # Grew: one line appended, size and mtime both moved.
+        Add-Content -LiteralPath $log -Value '*** NTLOADKEY XDRIVE ***'
+        Test-CleanKdLogStale -KdLogPath $log -BaselineLength $baseline.Length -BaselineLastWriteTime $baseline.LastWriteTime -Since (Get-Date).AddSeconds(-120) -StaleAfterSec 90 | Should -BeFalse
+        # mtime moved but size did not: still not stale -- any
+        # write resets the clock, even without growth. Rewind
+        # the mtime 120 s, take the baseline, then touch the
+        # file with identical bytes (mtime returns to now).
+        $old = Get-Item -LiteralPath $log
+        $old.LastWriteTime = (Get-Date).AddSeconds(-120)
+        $baselineOld = Get-Item -LiteralPath $log
+        [System.IO.File]::WriteAllText($log, (Get-Content -LiteralPath $log -Raw))
+        Test-CleanKdLogStale -KdLogPath $log -BaselineLength $baselineOld.Length -BaselineLastWriteTime $baselineOld.LastWriteTime -Since (Get-Date).AddSeconds(-120) -StaleAfterSec 90 | Should -BeFalse
+    }
+
+    It 'grace wait aborts when the log stops growing (round 49)' {
+        # Round 49 (r49-diag/mechanism-note.md §5.1): the
+        # round 48 shape -- transport dead in the lsass hit,
+        # the lost line still buffered, the wait triggered --
+        # must abort on staleness instead of running out the
+        # timeout. No background writer touches the log, so
+        # after StaleAfterSec the wait returns false with one
+        # explicit stale line; the stopwatch proves the early
+        # return. The lost-line abort message must NOT appear
+        # (the lost line never lands in this fixture).
+        $log = Join-Path $script:r49Work 'evidence-stale-wait.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $out = Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 30 -PollIntervalSec 1 -StaleAfterSec 3 6>&1
+        $sw.Stop()
+        $result = @($out | Where-Object { $_ -is [bool] })
+        $result.Count | Should -Be 1
+        $result[0] | Should -BeFalse
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 10
+        ($out -join "`n") | Should -Match 'KD evidence grace wait aborted: micpe-kd.log has not grown for 3s'
+        ($out -join "`n") | Should -Not -Match 'transport lost during the wait'
+        ($out -join "`n") | Should -Match 'KD evidence grace wait: no lsass exit in micpe-kd.log yet'
+    }
+
+    It 'grace wait does not abort on staleness while the log keeps growing (round 49)' {
+        # Round 49: growth resets the stale clock, so a live
+        # transport whose log keeps gaining lines must run the
+        # wait out (here to the timeout -- the appended lines
+        # are heartbeats, not an lsass exit). Background job
+        # appends one line per second; StaleAfterSec is 3, so
+        # without the reset the wait would abort at ~3 s.
+        $log = Join-Path $script:r49Work 'evidence-growing-wait.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 022c    Peb: 5e17072000  ParentCid: 01ac', '    DirBase: 1114b9000  ObjectTable: ffff9f0bfcafe200  HandleCount:  41.', '    Image: smss.exe') | Set-Content -LiteralPath $log
+        $job = Start-Job -ScriptBlock { param($p) for ($i = 0; $i -lt 8; $i++) { Start-Sleep -Seconds 1; Add-Content -LiteralPath $p -Value 'heartbeat' } } -ArgumentList $log
+        try {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $out = Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 6 -PollIntervalSec 1 -StaleAfterSec 3 6>&1
+            $sw.Stop()
+            $result = @($out | Where-Object { $_ -is [bool] })
+            $result.Count | Should -Be 1
+            $result[0] | Should -BeFalse
+            $sw.Elapsed.TotalSeconds | Should -BeGreaterThan 5
+            ($out -join "`n") | Should -Not -Match 'has not grown'
+        }
+        finally {
+            $null = Wait-Job -Job $job -Timeout 10 -ErrorAction SilentlyContinue
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'grace wait still returns true when the lsass exit already landed despite a stale log (round 49)' {
+        # Round 49: the lsass exit wins over every transport
+        # check, including the new staleness check -- evidence
+        # already in the log means the wait's job is done. The
+        # fixture log is old (LastWriteTime 120 s ago) and the
+        # stale threshold is 1 s, so a misordered check would
+        # abort instead of returning true.
+        $log = Join-Path $script:r49Work 'evidence-exit-stale.log'
+        @('Connected to Windows 10 22621 x64 target',
+          '*** PROCESS EXIT ***', 'PROCESS ffffd1085f754080', '    SessionId: 0  Cid: 0318    Peb: c7812e6000  ParentCid: 0278', '    DirBase: 114aa0000  ObjectTable: ffffa7072e3f04c0  HandleCount:  85.', '    Image: lsass.exe') | Set-Content -LiteralPath $log
+        (Get-Item -LiteralPath $log).LastWriteTime = (Get-Date).AddSeconds(-120)
+        Wait-CleanKdLsassExit -KdLogPath $log -TimeoutSec 5 -PollIntervalSec 1 -StaleAfterSec 1 | Should -BeTrue
     }
 }
