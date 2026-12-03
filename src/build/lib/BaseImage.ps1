@@ -148,6 +148,91 @@ function Get-UupBuild {
     return $picked
 }
 
+function Assert-UupBuildUuid {
+    <#
+    .SYNOPSIS
+        Verify a UUP dump build identity by its exact uuid.
+    .DESCRIPTION
+        Get-UupBuild picks the highest build number for a search string,
+        which can silently land on the cumulative-update entry: the CU
+        carries the same build number (22631.2428) under a different uuid
+        (f3bbc9fb-...) and is only an update package, not a full image.
+        This function queries listid.php, finds the entry whose uuid
+        matches exactly, and asserts its title, build and arch match
+        exactly too. Anything else fails loudly instead of downloading
+        the wrong package.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Uuid,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Build,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Title,
+
+        [ValidateSet('amd64')]
+        [string] $Arch = 'amd64',
+
+        [string] $ApiBase = $script:UupApiBase,
+
+        [scriptblock] $Invoke
+    )
+
+    $url = "$ApiBase/listid.php?search=$([uri]::EscapeDataString($Build))"
+    $response = Invoke-UupApi -Url $url -Invoke $Invoke
+
+    # Same envelope shapes as Get-UupBuild: hashtable (tests) or
+    # PSCustomObject (Invoke-RestMethod).
+    $body = if ($response -is [System.Collections.IDictionary]) { $response['response'] } else { $response.response }
+    $builds = if ($body) {
+        if ($body -is [System.Collections.IDictionary]) { $body['builds'] } else { $body.builds }
+    } else { $null }
+
+    if (-not $builds) {
+        throw [System.InvalidOperationException]::new(
+            "UUP dump returned no builds for '$Build'. Request URL: $url")
+    }
+
+    $entries = if ($builds -is [System.Collections.IDictionary]) {
+        foreach ($key in @($builds.Keys)) { $builds[$key] }
+    }
+    else {
+        foreach ($property in $builds.PSObject.Properties) { $property.Value }
+    }
+
+    foreach ($entry in $entries) {
+        if ($null -eq $entry) { continue }
+        if ($entry.uuid -ne $Uuid) { continue }
+
+        if ([string] $entry.title -ne $Title) {
+            throw [System.InvalidOperationException]::new(
+                ("UUP uuid {0} has title '{1}', expected '{2}'" -f $Uuid, $entry.title, $Title))
+        }
+        if ([string] $entry.build -ne $Build) {
+            throw [System.InvalidOperationException]::new(
+                ("UUP uuid {0} has build '{1}', expected '{2}'" -f $Uuid, $entry.build, $Build))
+        }
+        if ($entry.arch -ne $Arch) {
+            throw [System.InvalidOperationException]::new(
+                ("UUP uuid {0} has arch '{1}', expected '{2}'" -f $Uuid, $entry.arch, $Arch))
+        }
+
+        Write-SubStep ("UUP build verified: {0} ({1}, {2})" -f $entry.Build, $entry.Title, $entry.arch)
+        return [pscustomobject]@{
+            Uuid  = $entry.uuid
+            Build = $entry.build
+            Title = [string] $entry.title
+            Arch  = $entry.arch
+        }
+    }
+
+    throw [System.InvalidOperationException]::new(
+        ("UUP dump listid.php has no entry with uuid '{0}' for build '{1}'. Request URL: {2}" -f $Uuid, $Build, $url))
+}
+
 function Set-ConvertConfig {
     [CmdletBinding()]
     param(
